@@ -86,7 +86,7 @@ export async function loadImageToDensityMap(file: File): Promise<CustomDensityMa
       image.src = url;
     });
 
-    const maxDim = 256;
+    const maxDim = 320;
     const aspect =
       img.naturalWidth > 0 && img.naturalHeight > 0 ? img.naturalWidth / img.naturalHeight : 1;
     const w = aspect >= 1 ? maxDim : Math.max(16, Math.round(maxDim * aspect));

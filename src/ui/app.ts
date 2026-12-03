@@ -988,7 +988,11 @@ export class MimeographistStudio {
       if (this.state.density.mode === 'custom-image') {
         this.state.density.mode = 'cloudy-wash';
       }
+      if (this.state.paramsByGen['bitmap-dither']?.surface === 'exposure-only') {
+        this.state.paramsByGen['bitmap-dither'].surface = 'silk-folds';
+      }
       this.rebuildDensityControls();
+      this.rebuildGeneratorControls();
       this.syncSectionBadges();
       this.scheduleRender();
       this.showToast('CUSTOM DENSITY MASK CLEARED');
@@ -1197,8 +1201,10 @@ export class MimeographistStudio {
       this.workerClient.setCustomMask(map);
       this.state.density.mode = 'custom-image';
       this.state.density.strength = 95;
+      this.state.paramsByGen['bitmap-dither'].surface = 'exposure-only';
       this.markPresetModified();
       this.rebuildDensityControls();
+      this.rebuildGeneratorControls();
       this.syncToolbarStates();
       this.scheduleRender();
       this.showToast(`LOADED DENSITY MASK: ${file.name.toUpperCase()}`);
