@@ -1,0 +1,20 @@
+{
+  "name": "mimeographist",
+  "version": "1.0.0",
+  "description": "Zero-dependency procedural analog print SVG texture generator — photocopy decay, grit, dry-transfer halftones, Risograph duotones, and folded/crumpled paper.",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/CoiledLamb/mimeographist.git"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.3",
+    "vite": "^6.2.0"
+  }
+}
