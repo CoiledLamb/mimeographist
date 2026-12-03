@@ -33,6 +33,7 @@ import {
   downloadTextFile,
   exportSvgToPng,
   loadImageToDensityMap,
+  renderCompositePreviewToCanvas,
   renderSvgToPngBytes,
 } from '../browser/io';
 import { GeneratorWorkerClient } from '../browser/workerClient';
@@ -225,11 +226,15 @@ export class MimeographistStudio {
   private renderScheduled = false;
   private hasInitialFit = false;
   private toastTimer: number | null = null;
+  private copyCanvasTimer: number | null = null;
+  private copyCanvasGen = 0;
   private packRunning = false;
 
   // Cached DOM nodes
   private stageWrapEl!: HTMLElement;
   private artboardEl!: HTMLElement;
+  private artboardLiveEl!: HTMLElement;
+  private copyCanvasEl!: HTMLCanvasElement;
   private viewportEl!: HTMLElement;
   private customDimRowEl!: HTMLElement;
   private customWInputEl!: HTMLInputElement;
@@ -489,7 +494,10 @@ export class MimeographistStudio {
                 <span class="reg-mark tr"></span>
                 <span class="reg-mark bl"></span>
                 <span class="reg-mark br"></span>
-                <div class="artboard-frame" id="artboard"></div>
+                <div class="artboard-frame" id="artboard">
+                  <div class="artboard-live" id="artboard-live"></div>
+                  <canvas class="artboard-copy-canvas" id="artboard-copy-canvas" aria-hidden="true"></canvas>
+                </div>
               </div>
               <div class="viewport-zoom-controls">
                 <button class="zoom-btn" id="zoom-out" title="Zoom out">−</button>
@@ -717,6 +725,8 @@ export class MimeographistStudio {
 
     this.stageWrapEl = this.q('#stage-wrap');
     this.artboardEl = this.q('#artboard');
+    this.artboardLiveEl = this.q('#artboard-live');
+    this.copyCanvasEl = this.q('#artboard-copy-canvas') as HTMLCanvasElement;
     this.viewportEl = this.q('#viewport');
     this.customDimRowEl = this.q('#custom-dim-row');
     this.customWInputEl = this.q('#custom-w') as HTMLInputElement;
@@ -2239,9 +2249,10 @@ export class MimeographistStudio {
     this.artboardEl.classList.toggle('wireframe', this.state.wireframe);
     this.viewportEl.classList.toggle('dark-stage', resolved.isLightInk || this.state.wireframe);
 
+    let overlaySvgForCopy = '';
     if (this.state.previewContext === 'solo') {
       this.artboardEl.classList.toggle('checkerboard', palette.bg === null && !this.state.wireframe);
-      this.artboardEl.innerHTML = this.currentSvg;
+      this.artboardLiveEl.innerHTML = this.currentSvg;
     } else {
       // Live overlay preview: render specimen underneath + transparent-bg texture blended on top
       this.artboardEl.classList.remove('checkerboard');
@@ -2254,6 +2265,7 @@ export class MimeographistStudio {
         pretty: false,
         forceTransparentBg: true,
       });
+      overlaySvgForCopy = overlaySvg;
       const backdrop = buildPreviewBackdropHtml(
         this.state.previewContext,
         this.currentDoc.width,
@@ -2262,8 +2274,18 @@ export class MimeographistStudio {
         this.state.customPhotoUrl
       );
       const blendMode = resolved.isLightInk ? 'screen' : 'multiply';
-      this.artboardEl.innerHTML = `${backdrop}<div class="preview-texture-overlay" style="mix-blend-mode:${blendMode}">${overlaySvg}</div>`;
+      this.artboardLiveEl.innerHTML = `${backdrop}<div class="preview-texture-overlay" style="mix-blend-mode:${blendMode}">${overlaySvg}</div>`;
     }
+
+    // Keep right-click Copy/Save Image canvas synced with the exact composited preview (debounced so sliders stay 60fps)
+    this.scheduleCopyCanvasSync(
+      this.state.previewContext,
+      this.currentDoc.width,
+      this.currentDoc.height,
+      resolved.isLightInk,
+      this.currentSvg,
+      overlaySvgForCopy || this.currentSvg
+    );
 
     // Show clear inline notice if FLAT / NO-MASK + ALPHA transparent palette drops knockouts
     const hasKnockouts = this.currentDoc.layers.some((l) => l.isKnockout && l.paths.length > 0);
@@ -2282,6 +2304,38 @@ export class MimeographistStudio {
     this.statsVertsEl.textContent = this.currentDoc.stats.vertexCount.toLocaleString();
     this.statsSizeEl.textContent = `${(bytes / 1024).toFixed(1)} KB`;
     this.statsTimeEl.textContent = `${this.currentDoc.stats.computeMs} ms`;
+  }
+
+  private scheduleCopyCanvasSync(
+    mode: PreviewContextId,
+    width: number,
+    height: number,
+    isLightInk: boolean,
+    soloSvg: string,
+    overlaySvg: string
+  ): void {
+    if (this.state.wireframe) return;
+    if (this.copyCanvasTimer !== null) window.clearTimeout(this.copyCanvasTimer);
+    const gen = ++this.copyCanvasGen;
+    const photoSrc = this.state.customPhotoUrl || previewPhotoUrl;
+    this.copyCanvasTimer = window.setTimeout(() => {
+      this.copyCanvasTimer = null;
+      if (gen !== this.copyCanvasGen || this.state.wireframe) return;
+      renderCompositePreviewToCanvas({
+        canvas: this.copyCanvasEl,
+        mode,
+        width,
+        height,
+        isLightInk,
+        soloSvg,
+        overlaySvg,
+        photoSrc,
+        coverPlateSrc: previewCoverPlateUrl,
+        mascotSvg: MASCOT_SVG,
+      }).catch(() => {
+        // Ignore transient image-decode interruptions while rapidly changing settings
+      });
+    }, 160);
   }
 
   private fitViewport(): void {

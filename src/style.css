@@ -661,6 +661,27 @@ input:focus-visible {
   stroke: var(--accent-signal) !important;
 }
 
+.artboard-live {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+.artboard-copy-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0.001;
+  z-index: 4;
+  cursor: inherit;
+}
+
+.artboard-frame.wireframe .artboard-copy-canvas {
+  display: none;
+}
+
+.artboard-live > svg,
 .artboard-frame > svg,
 .preview-backdrop,
 .preview-texture-overlay,
