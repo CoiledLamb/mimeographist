@@ -799,11 +799,13 @@ input:focus-visible {
 }
 
 .photo-upload-btn {
+  align-items: center;
+  justify-content: center;
   background: transparent;
   color: var(--ink-secondary);
   border: none;
   border-left: 1px solid var(--border-hard);
-  padding: 0 8px;
+  padding: 0 9px;
   font-family: var(--font-mono);
   font-size: 9px;
   font-weight: 600;
