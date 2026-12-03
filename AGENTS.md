@@ -65,9 +65,10 @@ writeFileSync('texture.svg', svg, 'utf8');
 | `brutalist-grit` | `heavy-grain`, `dry-brush`, `archival-wash`, `cracked-ink`, `dry-roller` | `brutalist-heavy`, `dry-brush-sweep`, `ocean-archival-wash` |
 | `halftone-transfer` | `dry-dots`, `newsprint`, `stochastic`, `mod-lines`, `crosshatch` | `dry-transfer-45`, `riso-duotone` |
 | `folded-paper` | `four-panel`, `six-panel`, `tri-fold`, `cross-fold`, `crumpled` | `poster-fold-4`, `crumpled-sheet` |
+| `bitmap-dither` | `atkinson`, `floyd-steinberg`, `stucki`, `bayer-4`, `bayer-8` | `acid-silk`, `cyano-wave` |
 
 - **Aspect Ratios (`ASPECT_RATIOS`)**: `1:1` (`1000×1000`), `4:5` (`880×1100`), `A4` (`840×1188` / `210×297mm`), `LETTER` (`850×1100` / `8.5×11in`), `16:9` (`1280×720`), or any custom `320..2400` dimensions.
-- **Palettes (`PALETTES`)**: `paper-ink`, `noir-chalk`, `stark-bw`, `concrete`, `newsprint`, `transparent` (black ink on alpha), `alpha-white` (white dust/ink on alpha for `screen` overlays), `muted-ocean`, `riso-vermilion`, `federal-blue`.
+- **Palettes (`PALETTES`)**: `paper-ink`, `noir-chalk`, `stark-bw`, `concrete`, `newsprint`, `transparent` (black ink on alpha), `alpha-white` (white dust/ink on alpha for `screen` overlays), `muted-ocean`, `riso-vermilion`, `federal-blue`, `acid-lime`, `phosphor-cyan`.
 - **Illustrator / Plotter compatibility**: Set `distortion.exportCompat = 'flat-compat'` to avoid SVG `<mask>` elements; set `distortion.svgPrecision = 0` for smaller integer coordinates.
 - **Deep-linking the live studio**: `encodeStateToHash(payload)` builds a `#s=...` URL fragment that opens the exact state in the hosted web app.
 

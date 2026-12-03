@@ -67,6 +67,8 @@ const DIM_ZERO_KEYS = new Set([
   'dryBite',
   'edgeWear',
   'fibers',
+  'ditherNoise',
+  'warpDepth',
 ]);
 
 interface StudioState {
@@ -246,6 +248,15 @@ export class MimeographistStudio {
   private pngScaleBtnEl!: HTMLButtonElement;
   private shortcutsBtnEl!: HTMLButtonElement;
   private shortcutsPopoverEl!: HTMLElement;
+  private presetPickerEl!: HTMLElement;
+  private presetTriggerBtn!: HTMLButtonElement;
+  private presetTriggerDotEl!: HTMLElement;
+  private presetTriggerNameEl!: HTMLElement;
+  private presetTriggerModEl!: HTMLElement;
+  private presetFactoryBtn!: HTMLButtonElement;
+  private presetMenuEl!: HTMLElement;
+  private themeBtnEl!: HTMLButtonElement;
+  private theme: 'dark' | 'light' = 'dark';
   private compatNoticeEl!: HTMLElement;
   private packPngBtnEl!: HTMLButtonElement;
   private seedInputEl!: HTMLInputElement;
@@ -320,6 +331,17 @@ export class MimeographistStudio {
       this.applyPayloadToState(shared);
     }
 
+    // Restore persisted UI theme (defaults to darkroom)
+    try {
+      const savedTheme = window.localStorage.getItem('mimeographist-theme');
+      if (savedTheme === 'light' || savedTheme === 'dark') {
+        this.theme = savedTheme;
+      }
+    } catch {
+      // Ignore storage access errors in sandboxed iframes
+    }
+    this.applyTheme(this.theme, false);
+
     this.mountShell();
     this.rebuildDensityControls();
     this.rebuildGeneratorControls();
@@ -392,34 +414,56 @@ export class MimeographistStudio {
 
         <main class="workspace">
           <section class="stage-column">
-            <div class="preset-bar" id="preset-bar">
-              <div class="preset-label">PRESETS</div>
-              ${PRESETS.map((p) => {
-                const pal = PALETTES.find((x) => x.id === p.palette) ?? PALETTES[0];
-                const g = GENERATOR_MAP[p.generator];
-                return `<button class="preset-btn" data-preset="${p.id}" title="${g.code} ${g.shortName} · ${pal.name}">
-                  <span class="preset-dot ${pal.bg === null ? 'alpha' : ''}" style="--p-bg:${pal.bg ?? '#222'};--p-fg:${pal.previewFg}"></span>
-                  <span>${p.name}</span>
-                  <span class="preset-mod-star" title="Modified from preset"></span>
-                </button>`;
-              }).join('')}
-            </div>
+            <div class="stage-toolbar" id="stage-toolbar">
+              <div class="stage-toolbar-left">
+                <div class="preset-picker" id="preset-picker">
+                  <button type="button" class="preset-step-btn" id="btn-preset-prev" title="Previous preset">‹</button>
+                  <button
+                    type="button"
+                    class="preset-trigger"
+                    id="btn-preset-trigger"
+                    aria-haspopup="listbox"
+                    aria-expanded="false"
+                    title="Browse presets grouped by engine"
+                  >
+                    <span class="preset-dot" id="preset-trigger-dot"></span>
+                    <span class="preset-trigger-name" id="preset-trigger-name">COPIER 82</span>
+                    <span class="preset-trigger-mod" id="preset-trigger-mod" title="Modified from preset"></span>
+                    <span class="preset-trigger-caret">▾</span>
+                  </button>
+                  <button type="button" class="preset-step-btn" id="btn-preset-next" title="Next preset">›</button>
+                  <button type="button" class="preset-factory-btn" id="btn-preset-factory" title="Restore factory preset" style="display:none">↺</button>
 
-            <div class="viewport" id="viewport">
-              <div class="artboard-stage-wrap" id="stage-wrap">
-                <span class="reg-mark tl"></span>
-                <span class="reg-mark tr"></span>
-                <span class="reg-mark bl"></span>
-                <span class="reg-mark br"></span>
-                <div class="artboard-frame" id="artboard"></div>
-              </div>
-              <div class="viewport-overlay-tl">
-                <div class="viewport-badge">
+                  <div class="preset-menu" id="preset-menu" role="listbox">
+                    ${GENERATORS.map((g) => {
+                      const groupPresets = PRESETS.filter((p) => p.generator === g.id);
+                      if (groupPresets.length === 0) return '';
+                      return `
+                        <div class="preset-group">
+                          <div class="preset-group-head"><span>${g.code}</span><span>${g.shortName}</span></div>
+                          ${groupPresets
+                            .map((p) => {
+                              const pal = PALETTES.find((x) => x.id === p.palette) ?? PALETTES[0];
+                              return `<button type="button" class="preset-btn preset-item" data-preset="${p.id}" title="${g.code} ${g.shortName} · ${pal.name}">
+                                <span class="preset-dot ${pal.bg === null ? 'alpha' : ''}" style="--p-bg:${pal.bg ?? '#222'};--p-fg:${pal.previewFg}"></span>
+                                <span class="preset-item-name">${p.name}</span>
+                                <span class="preset-item-pal">${pal.name.split(' / ')[0]}</span>
+                                <span class="preset-mod-star" title="Modified from preset"></span>
+                              </button>`;
+                            })
+                            .join('')}
+                        </div>`;
+                    }).join('')}
+                  </div>
+                </div>
+
+                <div class="stage-dim-badge">
                   <strong id="badge-mode" style="display:none"></strong>
                   <span id="badge-dim">880×1100</span>
                 </div>
               </div>
-              <div class="viewport-overlay-tr">
+
+              <div class="stage-toolbar-right">
                 <div class="viewport-preview-switch" id="preview-switch" title="Preview mode (P) — exports remain pure texture">
                   <button class="preview-btn active" data-preview="solo">SOLO</button>
                   <button class="preview-btn" data-preview="over-type">TYPE</button>
@@ -432,6 +476,20 @@ export class MimeographistStudio {
                   <span class="wire-dot"></span>
                   <span>WIRE</span>
                 </button>
+                <button class="theme-btn" id="btn-theme" title="Toggle Darkroom / Paper Light UI">
+                  <span class="theme-glyph">◐</span>
+                  <span class="theme-label">LIGHT</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="viewport" id="viewport">
+              <div class="artboard-stage-wrap" id="stage-wrap">
+                <span class="reg-mark tl"></span>
+                <span class="reg-mark tr"></span>
+                <span class="reg-mark bl"></span>
+                <span class="reg-mark br"></span>
+                <div class="artboard-frame" id="artboard"></div>
               </div>
               <div class="viewport-zoom-controls">
                 <button class="zoom-btn" id="zoom-out" title="Zoom out">−</button>
@@ -472,7 +530,7 @@ export class MimeographistStudio {
                   <kbd>← / →</kbd><span>Step seed history (→ rolls new)</span>
                   <kbd>SPACE</kbd><span>New random seed</span>
                   <kbd>R</kbd><span>Shuffle active engine sliders</span>
-                  <kbd>1–4</kbd><span>Switch print engine</span>
+                  <kbd>1–5</kbd><span>Switch print engine</span>
                   <kbd>P</kbd><span>Cycle preview (Solo / Type / Photo)</span>
                   <kbd>W</kbd><span>Toggle SVG vector wireframe</span>
                   <kbd>I</kbd><span>Invert paper & ink</span>
@@ -677,6 +735,14 @@ export class MimeographistStudio {
     this.pngScaleBtnEl = this.q('#btn-png-scale') as HTMLButtonElement;
     this.shortcutsBtnEl = this.q('#btn-shortcuts') as HTMLButtonElement;
     this.shortcutsPopoverEl = this.q('#shortcuts-popover');
+    this.presetPickerEl = this.q('#preset-picker');
+    this.presetTriggerBtn = this.q('#btn-preset-trigger') as HTMLButtonElement;
+    this.presetTriggerDotEl = this.q('#preset-trigger-dot');
+    this.presetTriggerNameEl = this.q('#preset-trigger-name');
+    this.presetTriggerModEl = this.q('#preset-trigger-mod');
+    this.presetFactoryBtn = this.q('#btn-preset-factory') as HTMLButtonElement;
+    this.presetMenuEl = this.q('#preset-menu');
+    this.themeBtnEl = this.q('#btn-theme') as HTMLButtonElement;
     this.compatNoticeEl = this.q('#compat-notice');
     this.packPngBtnEl = this.q('[data-pack-fmt="png"]') as HTMLButtonElement;
     this.seedInputEl = this.q('#seed-input') as HTMLInputElement;
@@ -714,27 +780,73 @@ export class MimeographistStudio {
       });
     });
 
-    // Presets + horizontal mouse-wheel scrolling
-    const presetBar = this.q('#preset-bar');
-    presetBar.addEventListener(
-      'wheel',
-      (e) => {
-        if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
-          presetBar.scrollLeft += e.deltaY;
-          e.preventDefault();
-        }
-      },
-      { passive: false }
-    );
+    // Docked preset switcher (dropdown + ‹ / › stepping + ↺ factory reset)
+    const setPresetMenuOpen = (open: boolean) => {
+      this.presetMenuEl.classList.toggle('open', open);
+      this.presetTriggerBtn.classList.toggle('open', open);
+      this.presetTriggerBtn.setAttribute('aria-expanded', String(open));
+    };
+
+    this.presetTriggerBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      setPresetMenuOpen(!this.presetMenuEl.classList.contains('open'));
+    });
+
+    const stepPreset = (delta: number) => {
+      const currentId = this.state.activePresetId ?? this.state.lastPresetId;
+      const curIdx = currentId ? PRESETS.findIndex((p) => p.id === currentId) : -1;
+      const nextIdx =
+        curIdx < 0
+          ? delta > 0
+            ? 0
+            : PRESETS.length - 1
+          : (curIdx + delta + PRESETS.length) % PRESETS.length;
+      this.applyPreset(PRESETS[nextIdx], false);
+    };
+
+    this.q('#btn-preset-prev').addEventListener('click', () => {
+      setPresetMenuOpen(false);
+      stepPreset(-1);
+    });
+    this.q('#btn-preset-next').addEventListener('click', () => {
+      setPresetMenuOpen(false);
+      stepPreset(1);
+    });
+    this.presetFactoryBtn.addEventListener('click', () => {
+      const id = this.state.lastPresetId ?? this.state.activePresetId;
+      const preset = id ? PRESETS.find((p) => p.id === id) : undefined;
+      if (preset) this.applyPreset(preset, true);
+    });
+
     this.root.querySelectorAll<HTMLButtonElement>('.preset-btn').forEach((btn) => {
       btn.addEventListener('click', (e) => {
         const preset = PRESETS.find((p) => p.id === btn.dataset.preset);
-        if (preset) this.applyPreset(preset, e.shiftKey);
+        if (preset) {
+          this.applyPreset(preset, e.shiftKey);
+          setPresetMenuOpen(false);
+        }
       });
       btn.addEventListener('dblclick', () => {
         const preset = PRESETS.find((p) => p.id === btn.dataset.preset);
-        if (preset) this.applyPreset(preset, true);
+        if (preset) {
+          this.applyPreset(preset, true);
+          setPresetMenuOpen(false);
+        }
       });
+    });
+
+    document.addEventListener('click', (e) => {
+      if (
+        this.presetMenuEl.classList.contains('open') &&
+        !this.presetPickerEl.contains(e.target as Node)
+      ) {
+        setPresetMenuOpen(false);
+      }
+    });
+
+    // Darkroom / Warm Archival Paper Light theme toggle
+    this.themeBtnEl.addEventListener('click', () => {
+      this.applyTheme(this.theme === 'dark' ? 'light' : 'dark', true);
     });
 
     // Preview context switcher (SOLO | OVER TYPE | OVER PHOTO) + Custom photo upload & Wireframe [W]
@@ -1098,6 +1210,12 @@ export class MimeographistStudio {
   private bindGlobalShortcuts(): void {
     window.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
+        if (this.presetMenuEl.classList.contains('open')) {
+          this.presetMenuEl.classList.remove('open');
+          this.presetTriggerBtn.classList.remove('open');
+          this.presetTriggerBtn.setAttribute('aria-expanded', 'false');
+          return;
+        }
         if (this.shortcutsPopoverEl.classList.contains('open')) {
           this.shortcutsPopoverEl.classList.remove('open');
           this.shortcutsBtnEl.classList.remove('active');
@@ -1153,7 +1271,7 @@ export class MimeographistStudio {
         this.copySvgToClipboard();
       } else if (e.key === '0') {
         this.fitViewport();
-      } else if (e.key >= '1' && e.key <= '4') {
+      } else if (e.key >= '1' && e.key <= '5') {
         const idx = Number(e.key) - 1;
         if (GENERATORS[idx]) this.switchGenerator(GENERATORS[idx].id);
       }
@@ -1249,6 +1367,21 @@ export class MimeographistStudio {
       next.gridWarp = rInt(0, 32);
       next.contrast = rInt(48, 86);
       next.tones = Math.random() < 0.8 ? 1 : 2;
+    } else if (gen.id === 'bitmap-dither') {
+      const ditherMode = pick(['atkinson', 'floyd-steinberg', 'stucki', 'bayer-4', 'bayer-8']);
+      const surface =
+        this.state.density.mode === 'custom-image'
+          ? 'exposure-only'
+          : pick(['silk-folds', 'silk-folds', 'liquid-marble', 'soft-wash']);
+      next.ditherMode = ditherMode;
+      next.surface = surface;
+      next.pixelSize = rFloat(3.5, 7.5, 0.5);
+      next.flowScale = rFloat(1.0, 3.2, 0.1);
+      next.warpDepth = rInt(36, 92);
+      next.inkWeight = rInt(34, 62);
+      next.contrast = rInt(38, 82);
+      next.ditherNoise = rInt(0, 22);
+      next.tones = pick([1, 1, 2]);
     } else {
       const layout = pick(['four-panel', 'six-panel', 'eight-panel', 'half-fold', 'crumpled']);
       next.layout = layout;
@@ -1478,6 +1611,15 @@ export class MimeographistStudio {
       if (gen.id === 'halftone-transfer' && subStyle === 'stochastic-fm' && rawDef.key === 'angle') {
         continue;
       }
+      if (gen.id === 'bitmap-dither') {
+        const surf = String(values.surface ?? 'silk-folds');
+        if (surf === 'exposure-only' && (rawDef.key === 'flowScale' || rawDef.key === 'warpDepth')) {
+          continue;
+        }
+        if (surf === 'soft-wash' && rawDef.key === 'warpDepth') {
+          continue;
+        }
+      }
 
       // Contextual labels where a shared slider serves a specialized role
       let def = rawDef;
@@ -1493,7 +1635,7 @@ export class MimeographistStudio {
           this.markPresetModified();
           this.syncPresetHighlight();
           this.syncSectionBadges();
-          if (def.key === gen.subStyleKey) {
+          if (def.key === gen.subStyleKey || (gen.id === 'bitmap-dither' && def.key === 'surface')) {
             this.rebuildGeneratorControls();
             this.rebuildDensityControls();
           }
@@ -1950,6 +2092,27 @@ export class MimeographistStudio {
     this.nextSeedBtn.disabled = this.state.historyIndex >= this.state.seedHistory.length - 1;
   }
 
+  private applyTheme(next: 'dark' | 'light', persist = true): void {
+    this.theme = next;
+    document.documentElement.dataset.theme = next;
+    const metaTheme = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.content = next === 'light' ? '#f1ede4' : '#0a0a09';
+    }
+    if (this.themeBtnEl) {
+      const lbl = this.themeBtnEl.querySelector('.theme-label');
+      if (lbl) lbl.textContent = next === 'light' ? 'DARK' : 'LIGHT';
+      this.themeBtnEl.classList.toggle('is-light', next === 'light');
+    }
+    if (persist) {
+      try {
+        window.localStorage.setItem('mimeographist-theme', next);
+      } catch {
+        // Ignore storage write errors
+      }
+    }
+  }
+
   private syncPresetHighlight(): void {
     this.root.querySelectorAll<HTMLButtonElement>('.preset-btn').forEach((btn) => {
       const id = btn.dataset.preset ?? '';
@@ -1960,6 +2123,32 @@ export class MimeographistStudio {
       btn.classList.toggle('modified', isMod);
       btn.classList.toggle('has-saved', hasSaved);
     });
+
+    // Update docked preset trigger pill & inline factory-reset button
+    const currentId = this.state.activePresetId ?? this.state.lastPresetId;
+    const matched = currentId ? PRESETS.find((p) => p.id === currentId) : undefined;
+    const pal = PALETTES.find((p) => p.id === this.state.paletteId) ?? PALETTES[0];
+    this.presetTriggerDotEl.classList.toggle('alpha', pal.bg === null);
+    this.presetTriggerDotEl.style.setProperty('--p-bg', pal.bg ?? '#222');
+    this.presetTriggerDotEl.style.setProperty('--p-fg', pal.previewFg);
+
+    if (matched) {
+      this.presetTriggerNameEl.textContent = matched.name;
+      const isMod = !this.state.activePresetId && this.state.presetModified;
+      this.presetTriggerModEl.style.display = isMod ? 'inline-block' : 'none';
+      this.presetFactoryBtn.style.display = isMod ? 'inline-flex' : 'none';
+    } else {
+      const gen = GENERATOR_MAP[this.state.generatorId];
+      this.presetTriggerNameEl.textContent = `${gen.code} CUSTOM`;
+      this.presetTriggerModEl.style.display = 'none';
+      this.presetFactoryBtn.style.display = 'none';
+    }
+
+    if (this.themeBtnEl) {
+      const lbl = this.themeBtnEl.querySelector('.theme-label');
+      if (lbl) lbl.textContent = this.theme === 'light' ? 'DARK' : 'LIGHT';
+      this.themeBtnEl.classList.toggle('is-light', this.theme === 'light');
+    }
   }
 
   private scheduleRender(): void {
@@ -2042,6 +2231,7 @@ export class MimeographistStudio {
     this.artboardEl.style.width = `${this.currentDoc.width}px`;
     this.artboardEl.style.height = `${this.currentDoc.height}px`;
     this.artboardEl.classList.toggle('wireframe', this.state.wireframe);
+    this.viewportEl.classList.toggle('dark-stage', resolved.isLightInk || this.state.wireframe);
 
     if (this.state.previewContext === 'solo') {
       this.artboardEl.classList.toggle('checkerboard', palette.bg === null && !this.state.wireframe);
@@ -2093,7 +2283,7 @@ export class MimeographistStudio {
     const rect = this.viewportEl.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
 
-    const pad = 92;
+    const pad = rect.width < 640 ? 36 : 64;
     const scaleX = (rect.width - pad) / this.currentDoc.width;
     const scaleY = (rect.height - pad) / this.currentDoc.height;
     this.state.zoom = Math.max(0.15, Math.min(1.5, Math.min(scaleX, scaleY)));

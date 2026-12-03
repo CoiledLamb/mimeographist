@@ -121,6 +121,9 @@ export function formatLayerLabel(rawId: string): string {
     'paper-crease-shadow': 'Paper_Crease_Shadows',
     'paper-crease-highlight': 'Paper_Crease_Highlights',
     'paper-fibers': 'Paper_Cotton_Fibers',
+    'bitmap-tone-0': 'Bitmap_Dither_Primary',
+    'bitmap-tone-1': 'Bitmap_Dither_Midtone',
+    'bitmap-tone-2': 'Bitmap_Dither_Accent',
     'vector-grit-overlay': 'Post_Extra_Toner_Dust',
     'xerox-knockout-distress': 'Post_Knockout_Distress',
   };

@@ -12,6 +12,7 @@ I kept seeing these brutalist texture packs online that could be done with gener
 - **Grit:** heavy grain, dry brush sweeps, cracked ink, rubber brayer texture, and layered washes.
 - **Halftone:** worn dry-transfer dots, newsprint ellipses, fine FM stipple, scanlines, and cross-hatching.
 - **Paper:** folded poster/zine grids and crumpled sheets.
+- **Bitmap:** 1-bit error-diffusion (Atkinson, Floyd-Steinberg, Stucki) and Bayer dithering over silk folds, liquid marble, or uploaded image masks.
 
 You can also layer any two engines together (for knockouts or 2-drum Risograph overprints), upload an image to drive density, drop your own artwork onto the canvas to test overlays, hit `W` to check the raw paths, or export a `.ZIP` batch of variations.
 
@@ -39,7 +40,7 @@ The generator engine (`src/core.ts`) doesn't touch the DOM, so you can also impo
 | `←` / `→` | Step seed history (`→` at the end rolls a new seed) |
 | `Space` | New random seed |
 | `R` | Shuffle active engine sliders & exposure |
-| `1`–`4` | Switch print engine |
+| `1`–`5` | Switch print engine |
 | `P` | Cycle preview (`SOLO` / `TYPE` / `PHOTO`) |
 | `W` | Toggle SVG wireframe |
 | `I` | Invert ink & paper |

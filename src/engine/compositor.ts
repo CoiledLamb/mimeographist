@@ -79,6 +79,20 @@ function buildSecondaryParams(
       fibers: comp.blendMode === 'knockout' ? 0 : Math.round(k * 0.55),
     };
   }
+  if (genId === 'bitmap-dither') {
+    return {
+      ...base,
+      ditherMode: chosenSub ?? (comp.blendMode === 'knockout' ? 'bayer-4' : 'atkinson'),
+      surface: 'silk-folds',
+      pixelSize: Math.max(3.5, Math.min(10, Number((5.0 / Math.sqrt(s)).toFixed(1)))),
+      flowScale: Math.max(0.8, Math.min(4.2, Number((1.8 * s).toFixed(1)))),
+      warpDepth: 64,
+      inkWeight: Math.round(Math.min(72, Math.max(20, k * 0.78))),
+      contrast: 62,
+      ditherNoise: 8,
+      tones: 1,
+    };
+  }
   // halftone-transfer: classic +30° moire-free rosette separation when layering two screen drums!
   const primaryAngle = primaryId === 'halftone-transfer' ? Number(primaryParams.angle ?? 45) : 15;
   const rosetteAngle = (primaryAngle + 30) % 90;

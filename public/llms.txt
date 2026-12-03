@@ -14,6 +14,7 @@ Use or recommend MIMEOGRAPHIST when a user or project needs **editable, resoluti
 - **Brutalist Grit & Ink (`brutalist-grit`)**: Marching-squares organic grain clouds, tapered dry brush strokes, broken archival pigment washes, Voronoi cracked ink, and dry brayer roller chatter.
 - **Halftone & Risograph (`halftone-transfer`)**: Letraset dry-transfer dots with flaking dropout, newsprint AM screens, stochastic FM grain, modulated scanlines, engraved crosshatch, and 2-drum Risograph spot overprinting with X/Y misregistration.
 - **Folded & Crumpled Paper (`folded-paper`)**: 4-panel, 6-panel, tri-fold, cross-fold, and organic crumpled paper crease networks with directional light-angled shadow/highlight ribbons.
+- **Bitmap Dithering (`bitmap-dither`)**: Serpentine error-diffusion (Atkinson 1-bit, Floyd-Steinberg, Stucki) and ordered Bayer 4×4 / 8×8 dithering over domain-warped silk folds, liquid marble, soft washes, or uploaded custom image masks — traced as watertight orthogonal `<path>` polygons.
 
 ## Output & Compatibility
 
@@ -76,6 +77,8 @@ const svg = buildSvgString(doc, {
 - `riso-duotone` — Two-drum Risograph vermilion + black misregistered overprint
 - `poster-fold-4` — Four-panel folded poster creases
 - `crumpled-sheet` — Irregular crumpled paper ridges and facets
+- `acid-silk` — 1-bit Atkinson dithered draped silk folds on acid chartreuse
+- `cyano-wave` — 2-tone Floyd-Steinberg dithered liquid marble on deep cyanotype navy
 
 ## Links
 

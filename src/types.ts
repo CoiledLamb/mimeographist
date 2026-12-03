@@ -2,7 +2,8 @@ export type GeneratorId =
   | 'photocopy'
   | 'brutalist-grit'
   | 'halftone-transfer'
-  | 'folded-paper';
+  | 'folded-paper'
+  | 'bitmap-dither';
 
 export type AspectRatioId = '1:1' | '4:5' | 'A4' | 'LETTER' | '16:9' | 'custom';
 
@@ -34,7 +35,9 @@ export type PaletteId =
   | 'alpha-white'
   | 'muted-ocean'
   | 'riso-vermilion'
-  | 'federal-blue';
+  | 'federal-blue'
+  | 'acid-lime'
+  | 'phosphor-cyan';
 
 export interface PaletteSpec {
   id: PaletteId;
@@ -140,6 +143,25 @@ export const PALETTES: PaletteSpec[] = [
     spotInk: '#E02A3B',
     previewBg: '#EFEBE1',
     previewFg: '#15429A',
+  },
+  {
+    id: 'acid-lime',
+    name: 'ACID LIME / INK',
+    bg: '#DDF928',
+    tones: ['#171E0B', '#3E4D16', '#728A21', '#B2CA25'],
+    spotInk: '#0A6E36',
+    previewBg: '#DDF928',
+    previewFg: '#171E0B',
+  },
+  {
+    id: 'phosphor-cyan',
+    name: 'CYANO / INK',
+    bg: '#0B1628',
+    tones: ['#5BE0FF', '#2BB4D8', '#1576A3', '#103D64'],
+    spotInk: '#4AF27D',
+    isLightInk: true,
+    previewBg: '#0B1628',
+    previewFg: '#5BE0FF',
   },
 ];
 

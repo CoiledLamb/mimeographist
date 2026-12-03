@@ -5,6 +5,7 @@ import {
   ParamValues,
   PresetDefinition,
 } from '../types';
+import { bitmapDitherGenerator } from './bitmapDither';
 import { brutalistGritGenerator } from './brutalistGrit';
 import { foldedPaperGenerator } from './foldedPaper';
 import { halftoneTransferGenerator } from './halftoneTransfer';
@@ -15,6 +16,7 @@ export const GENERATORS: GeneratorDefinition[] = [
   brutalistGritGenerator,
   halftoneTransferGenerator,
   foldedPaperGenerator,
+  bitmapDitherGenerator,
 ];
 
 export const GENERATOR_MAP: Record<GeneratorId, GeneratorDefinition> = {
@@ -22,6 +24,7 @@ export const GENERATOR_MAP: Record<GeneratorId, GeneratorDefinition> = {
   'brutalist-grit': brutalistGritGenerator,
   'halftone-transfer': halftoneTransferGenerator,
   'folded-paper': foldedPaperGenerator,
+  'bitmap-dither': bitmapDitherGenerator,
 };
 
 export function getDefaultParams(gen: GeneratorDefinition): ParamValues {
@@ -263,6 +266,46 @@ export const PRESETS: PresetDefinition[] = [
       imperfection: 68,
       edgeWear: 48,
       fibers: 46,
+    },
+    distortion: { sliceGlitch: 0, grainOverlay: 0, knockoutDistress: 0 },
+  },
+  {
+    id: 'acid-silk',
+    name: 'ACID SILK',
+    generator: 'bitmap-dither',
+    seed: 'MG-7D4C1E',
+    palette: 'acid-lime',
+    density: { mode: 'diagonal-sweep', strength: 58, scale: 1.9, angle: 135, invertField: false },
+    params: {
+      ditherMode: 'atkinson',
+      surface: 'silk-folds',
+      pixelSize: 3.5,
+      flowScale: 1.4,
+      warpDepth: 74,
+      inkWeight: 44,
+      contrast: 64,
+      ditherNoise: 6,
+      tones: 1,
+    },
+    distortion: { sliceGlitch: 0, grainOverlay: 0, knockoutDistress: 0 },
+  },
+  {
+    id: 'cyano-wave',
+    name: 'CYANO WAVE',
+    generator: 'bitmap-dither',
+    seed: 'MG-2E9F4A',
+    palette: 'phosphor-cyan',
+    density: { mode: 'linear-fade', strength: 64, scale: 2.0, angle: 165, invertField: false },
+    params: {
+      ditherMode: 'floyd-steinberg',
+      surface: 'liquid-marble',
+      pixelSize: 3.5,
+      flowScale: 1.4,
+      warpDepth: 76,
+      inkWeight: 48,
+      contrast: 60,
+      ditherNoise: 8,
+      tones: 2,
     },
     distortion: { sliceGlitch: 0, grainOverlay: 0, knockoutDistress: 0 },
   },
