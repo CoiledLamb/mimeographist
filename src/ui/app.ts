@@ -30,8 +30,6 @@ import type { ZipEntry } from '../engine/zip';
 import {
   buildZipBlob,
   composeSvgOverPhoto,
-  downloadBlob,
-  downloadTextFile,
   exportPhotoCompositePng,
   exportSvgToPng,
   fileToDataUrl,
@@ -41,6 +39,7 @@ import {
   renderPhotoCompositePngBytes,
   renderSvgToPngBytes,
 } from '../browser/io';
+import { copyTextToClipboard, downloadBlob, downloadTextFile } from 'brutalbench/io';
 import {
   type BenchAsset,
   type BenchReturnContext,
@@ -48,7 +47,7 @@ import {
   createStudioBusController,
   parseBenchHashParams,
 } from 'brutalbench/bus';
-import type { BenchAppId } from 'brutalbench/apps';
+import { type BenchAppId, getAcceptingBenchApps } from 'brutalbench/apps';
 import { getBenchFormat } from 'brutalbench/formats';
 import { getBenchBrandLockup } from 'brutalbench/mascots';
 import {
@@ -60,6 +59,11 @@ import {
 import { mountBenchReturnBar, mountBrandSwitcher } from 'brutalbench/switcher';
 import { getBenchTheme, initBenchTheme, setBenchTheme } from 'brutalbench/theme';
 import { createBenchSendToMenu } from 'brutalbench/tray';
+import { createViewportController, type ViewportController } from 'brutalbench/viewport';
+import { BENCH_GENERATOR_KBD, type BenchCommand, pushBenchEscape } from 'brutalbench/commands';
+import { installBenchCommands, type BenchCommandsHandle } from 'brutalbench/palette';
+import { isEditableTarget, isKeyOwnedByFocusedControl } from 'brutalbench/shortcuts';
+import { attachDropzoneScrim, showBenchToast } from 'brutalbench/toast';
 import { GeneratorWorkerClient } from '../browser/workerClient';
 import previewPhotoUrl from '../assets/preview-monoliths.jpg';
 import previewCoverPlateUrl from '../assets/preview-cover-plate.jpg';
@@ -74,7 +78,7 @@ import {
   PRESETS,
 } from '../generators';
 
-type SectionId = 'format' | 'density' | 'engine' | 'compositor' | 'post';
+type SectionId = 'engine' | 'density' | 'compositor' | 'post' | 'ink' | 'format';
 
 const DIM_ZERO_KEYS = new Set([
   'sliceGlitch',
@@ -122,9 +126,6 @@ interface StudioState {
   paramsByGen: Record<GeneratorId, ParamValues>;
   distortion: GlobalDistortionParams;
   compositor: CompositorParams;
-  zoom: number;
-  panX: number;
-  panY: number;
 }
 
 /**
@@ -251,7 +252,8 @@ export class MimeographistStudio {
   private currentSvg = '';
   private renderScheduled = false;
   private hasInitialFit = false;
-  private toastTimer: number | null = null;
+  private viewport!: ViewportController;
+  private benchCommands!: BenchCommandsHandle;
   private copyCanvasTimer: number | null = null;
   private copyCanvasGen = 0;
   private packRunning = false;
@@ -278,7 +280,6 @@ export class MimeographistStudio {
   private wireBtnEl!: HTMLButtonElement;
   private pngScaleBtnEl!: HTMLButtonElement;
   private shortcutsBtnEl!: HTMLButtonElement;
-  private shortcutsPopoverEl!: HTMLElement;
   private presetPickerEl!: HTMLElement;
   private presetTriggerBtn!: HTMLButtonElement;
   private presetTriggerDotEl!: HTMLElement;
@@ -301,7 +302,6 @@ export class MimeographistStudio {
   private badgeModeEl!: HTMLElement;
   private badgeDimEl!: HTMLElement;
   private zoomReadoutEl!: HTMLElement;
-  private toastEl!: HTMLElement;
   private prevSeedBtn!: HTMLButtonElement;
   private nextSeedBtn!: HTMLButtonElement;
   private packModalEl!: HTMLElement;
@@ -343,20 +343,18 @@ export class MimeographistStudio {
       lastPresetId: initialPreset.id,
       presetModified: false,
       openSections: {
-        format: true,
         density: true,
         engine: true,
         compositor: Boolean(initialPreset.compositor?.enabled),
         post: false,
+        ink: true,
+        format: true,
       },
       density: { ...DEFAULT_DENSITY_FIELD, ...(initialPreset.density ?? {}) },
       customDensityMap: null,
       paramsByGen,
       distortion: { ...DEFAULT_DISTORTION, ...initialPreset.distortion },
       compositor: { ...DEFAULT_COMPOSITOR, ...(initialPreset.compositor ?? {}) },
-      zoom: 1,
-      panX: 0,
-      panY: 0,
     };
 
     // Restore shared URL state if present (#s=... or multi-param #s=...&bench=...)
@@ -378,7 +376,7 @@ export class MimeographistStudio {
     this.rebuildCompositorControls();
     this.rebuildDistortionControls();
     this.syncToolbarStates();
-    this.bindGlobalShortcuts();
+    this.installCommands();
     this.renderTexture();
     requestAnimationFrame(() => this.fitViewport());
 
@@ -478,7 +476,7 @@ export class MimeographistStudio {
                     <span class="preset-trigger-caret">▾</span>
                   </button>
                   <button type="button" class="preset-step-btn" id="btn-preset-next" title="Next preset">›</button>
-                  <button type="button" class="preset-factory-btn" id="btn-preset-factory" title="Restore factory preset" style="display:none">↺</button>
+                  <button type="button" class="preset-factory-btn" id="btn-preset-factory" title="Restore factory preset" disabled>↺</button>
 
                   <div class="preset-menu" id="preset-menu" role="listbox">
                     ${GENERATORS.map((g) => {
@@ -514,8 +512,8 @@ export class MimeographistStudio {
                   <button class="preview-btn active" data-preview="solo">SOLO</button>
                   <button class="preview-btn" data-preview="over-type">TYPE</button>
                   <button class="preview-btn" data-preview="over-photo">PHOTO</button>
-                  <button class="photo-upload-btn" id="btn-upload-photo" style="display:none" title="Upload image for PHOTO preview (or drag & drop onto canvas)">IMG ↑</button>
-                  <button class="photo-upload-btn" id="btn-reset-photo" style="display:none" title="Restore built-in backdrop">×</button>
+                  <button class="photo-upload-btn" id="btn-upload-photo" title="Upload your own image for the PHOTO preview (or drop it on the canvas)">IMG ↑</button>
+                  <button class="photo-upload-btn" id="btn-reset-photo" title="Remove your image, back to the built-in backdrop" disabled>×</button>
                   <input type="file" id="photo-file-input" accept="image/*" style="display:none" />
                 </div>
                 <span id="bench-sendto-slot"></span>
@@ -547,11 +545,6 @@ export class MimeographistStudio {
                 <button class="zoom-btn" id="zoom-in" title="Zoom in">+</button>
                 <button class="zoom-btn" id="zoom-readout" title="Reset to 100%">100%</button>
               </div>
-              <div class="drop-overlay">
-                <strong>DROP ARTWORK TO PREVIEW</strong>
-                <span>PNG / JPG / WEBP</span>
-              </div>
-              <div class="toast" id="toast">COPIED</div>
             </div>
 
             <footer class="hud-bar">
@@ -569,95 +562,12 @@ export class MimeographistStudio {
                 <div class="stat-cell">VERTS <strong id="stat-verts">0</strong></div>
                 <div class="stat-cell">SVG <strong id="stat-size">0 KB</strong></div>
                 <div class="stat-cell">GEN <strong id="stat-time">0 ms</strong></div>
-                <button class="hud-btn help-btn" id="btn-shortcuts" title="Keyboard shortcuts (?)">?</button>
-              </div>
-              <div class="shortcuts-popover" id="shortcuts-popover">
-                <div class="shortcuts-pop-head">
-                  <span>KEYBOARD SHORTCUTS</span>
-                  <button class="micro-btn" id="btn-close-shortcuts">ESC</button>
-                </div>
-                <div class="shortcuts-grid">
-                  <kbd>← / →</kbd><span>Step seed history (→ rolls new)</span>
-                  <kbd>SPACE</kbd><span>New random seed</span>
-                  <kbd>R</kbd><span>Shuffle active engine sliders</span>
-                  <kbd>1–5</kbd><span>Switch print engine</span>
-                  <kbd>P</kbd><span>Cycle preview (Solo / Type / Photo)</span>
-                  <kbd>W</kbd><span>Toggle SVG vector wireframe</span>
-                  <kbd>I</kbd><span>Invert paper & ink</span>
-                  <kbd>C</kbd><span>Copy raw SVG markup</span>
-                  <kbd>0</kbd><span>Fit canvas to viewport</span>
-                  <kbd>2× CLICK</kbd><span>Reset slider or factory preset</span>
-                </div>
+                <button class="hud-btn help-btn" id="btn-shortcuts" title="All keys (?) · command palette (ctrl/⌘+K)">?</button>
               </div>
             </footer>
           </section>
 
           <aside class="inspector">
-            <div class="section" data-section="format">
-              <div class="section-head" data-toggle-section="format">
-                <div class="section-head-left">
-                  <span class="section-chevron">−</span>
-                  <span class="section-title">FORMAT & INK</span>
-                  <span class="section-badge" id="badge-sec-format"></span>
-                </div>
-                <div class="head-actions">
-                  <button class="micro-btn" id="btn-save-json" title="Export current settings as JSON preset">JSON ↓</button>
-                  <button class="micro-btn" id="btn-load-json" title="Load JSON preset file">LOAD ↑</button>
-                  <button class="micro-btn" id="btn-invert" title="Invert paper & ink (I)">INV</button>
-                </div>
-              </div>
-              <div class="section-body">
-                <input type="file" id="json-file-input" accept=".json,application/json" style="display:none" />
-                <div class="seg-row aspect-six" id="aspect-row">
-                  ${ASPECT_RATIOS.map((a) => {
-                    const short =
-                      a.id === 'LETTER'
-                        ? 'LTR'
-                        : a.id.replace('x', '×');
-                    return `<button class="seg-btn" data-aspect="${a.id}" title="${a.printNote ? `${a.label} (${a.printNote})` : a.label}">${short}</button>`;
-                  }).join('')}
-                  <button class="seg-btn" data-aspect="custom" title="Custom W × H dimensions">W×H</button>
-                </div>
-                <div class="custom-dim-row" id="custom-dim-row" style="display:none">
-                  <label class="dim-field"><span>W</span><input type="number" id="custom-w" min="320" max="2400" step="10" value="1080" /></label>
-                  <span class="dim-x">×</span>
-                  <label class="dim-field"><span>H</span><input type="number" id="custom-h" min="320" max="2400" step="10" value="1350" /></label>
-                  <span class="dim-unit">PX</span>
-                </div>
-                <div class="palette-grid" id="palette-grid">
-                  ${PALETTES.map(
-                    (pal) => `
-                    <button class="swatch-btn" data-palette="${pal.id}">
-                      <span
-                        class="swatch-chip ${pal.bg === null ? 'alpha' : ''}"
-                        style="background:${pal.bg ?? 'transparent'};--chip-fg:${pal.previewFg}"
-                      ></span>
-                      <span>${pal.name.split(' / ')[0]}</span>
-                    </button>`
-                  ).join('')}
-                </div>
-              </div>
-            </div>
-
-            <div class="section" data-section="density">
-              <div class="section-head" data-toggle-section="density">
-                <div class="section-head-left">
-                  <span class="section-chevron">−</span>
-                  <span class="section-title">EXPOSURE</span>
-                  <span class="section-badge" id="badge-sec-density"></span>
-                </div>
-                <div class="head-actions">
-                  <button class="micro-btn" id="btn-upload-mask" title="Drive density from your own PNG, JPG, or SVG">MASK ↑</button>
-                  <button class="micro-btn" id="btn-clear-mask" style="display:none" title="Remove uploaded density mask">CLEAR</button>
-                </div>
-              </div>
-              <div class="section-body">
-                <input type="file" id="mask-file-input" accept="image/*,.svg" style="display:none" />
-                <p class="section-sub" id="mask-status" style="display:none"></p>
-                <div class="controls-stack" id="density-controls"></div>
-              </div>
-            </div>
-
             <div class="section" data-section="engine">
               <div class="section-head" data-toggle-section="engine">
                 <div class="section-head-left">
@@ -672,6 +582,25 @@ export class MimeographistStudio {
               </div>
               <div class="section-body">
                 <div class="controls-stack" id="gen-controls"></div>
+              </div>
+            </div>
+
+            <div class="section" data-section="density">
+              <div class="section-head" data-toggle-section="density">
+                <div class="section-head-left">
+                  <span class="section-chevron">−</span>
+                  <span class="section-title">EXPOSURE</span>
+                  <span class="section-badge" id="badge-sec-density"></span>
+                </div>
+                <div class="head-actions">
+                  <button class="micro-btn" id="btn-upload-mask" title="Drive density from your own PNG, JPG, or SVG">MASK ↑</button>
+                  <button class="micro-btn" id="btn-clear-mask" title="Remove uploaded density mask" disabled>CLEAR</button>
+                </div>
+              </div>
+              <div class="section-body">
+                <input type="file" id="mask-file-input" accept="image/*,.svg" style="display:none" />
+                <p class="section-sub" id="mask-status" style="display:none"></p>
+                <div class="controls-stack" id="density-controls"></div>
               </div>
             </div>
 
@@ -708,6 +637,67 @@ export class MimeographistStudio {
                   <button class="micro-btn" id="btn-switch-alpha-mask">USE ALPHA MASK</button>
                 </div>
                 <div class="controls-stack" id="distort-controls"></div>
+              </div>
+            </div>
+
+            <div class="section" data-section="ink">
+              <div class="section-head" data-toggle-section="ink">
+                <div class="section-head-left">
+                  <span class="section-chevron">−</span>
+                  <span class="section-title">PAPER & INK</span>
+                  <span class="section-badge" id="badge-sec-ink"></span>
+                </div>
+                <div class="head-actions">
+                  <button class="micro-btn" id="btn-invert" title="Invert paper & ink (I)">INV</button>
+                </div>
+              </div>
+              <div class="section-body">
+                <div class="palette-grid" id="palette-grid">
+                  ${PALETTES.map(
+                    (pal) => `
+                    <button class="swatch-btn" data-palette="${pal.id}">
+                      <span
+                        class="swatch-chip ${pal.bg === null ? 'alpha' : ''}"
+                        style="background:${pal.bg ?? 'transparent'};--chip-fg:${pal.previewFg}"
+                      ></span>
+                      <span>${pal.name.split(' / ')[0]}</span>
+                    </button>`
+                  ).join('')}
+                </div>
+              </div>
+            </div>
+
+            <div class="section" data-section="format">
+              <div class="section-head" data-toggle-section="format">
+                <div class="section-head-left">
+                  <span class="section-chevron">−</span>
+                  <span class="section-title">FORMAT & OUTPUT</span>
+                  <span class="section-badge" id="badge-sec-format"></span>
+                </div>
+                <div class="head-actions">
+                  <button class="micro-btn" id="btn-save-json" title="Export current settings as JSON preset">JSON ↓</button>
+                  <button class="micro-btn" id="btn-load-json" title="Load JSON preset file">LOAD ↑</button>
+                </div>
+              </div>
+              <div class="section-body">
+                <input type="file" id="json-file-input" accept=".json,application/json" style="display:none" />
+                <div class="seg-row aspect-six" id="aspect-row">
+                  ${ASPECT_RATIOS.map((a) => {
+                    const short =
+                      a.id === 'LETTER'
+                        ? 'LTR'
+                        : a.id.replace('x', '×');
+                    return `<button class="seg-btn" data-aspect="${a.id}" title="${a.printNote ? `${a.label} (${a.printNote})` : a.label}">${short}</button>`;
+                  }).join('')}
+                  <button class="seg-btn" data-aspect="custom" title="Custom W × H dimensions">W×H</button>
+                </div>
+                <div class="custom-dim-row" id="custom-dim-row">
+                  <label class="dim-field"><span>W</span><input type="number" id="custom-w" min="320" max="2400" step="10" value="1080" /></label>
+                  <span class="dim-x">×</span>
+                  <label class="dim-field"><span>H</span><input type="number" id="custom-h" min="320" max="2400" step="10" value="1350" /></label>
+                  <span class="dim-unit">PX</span>
+                </div>
+
               </div>
             </div>
 
@@ -794,7 +784,6 @@ export class MimeographistStudio {
     this.wireBtnEl = this.q('#btn-wireframe') as HTMLButtonElement;
     this.pngScaleBtnEl = this.q('#btn-png-scale') as HTMLButtonElement;
     this.shortcutsBtnEl = this.q('#btn-shortcuts') as HTMLButtonElement;
-    this.shortcutsPopoverEl = this.q('#shortcuts-popover');
     this.presetPickerEl = this.q('#preset-picker');
     this.presetTriggerBtn = this.q('#btn-preset-trigger') as HTMLButtonElement;
     this.presetTriggerDotEl = this.q('#preset-trigger-dot');
@@ -814,7 +803,6 @@ export class MimeographistStudio {
     this.badgeModeEl = this.q('#badge-mode');
     this.badgeDimEl = this.q('#badge-dim');
     this.zoomReadoutEl = this.q('#zoom-readout');
-    this.toastEl = this.q('#toast');
     this.prevSeedBtn = this.q('#btn-seed-prev') as HTMLButtonElement;
     this.nextSeedBtn = this.q('#btn-seed-next') as HTMLButtonElement;
     this.packModalEl = this.q('#pack-modal');
@@ -841,10 +829,13 @@ export class MimeographistStudio {
     });
 
     // Docked preset switcher (dropdown + ‹ / › stepping + ↺ factory reset)
+    let releasePresetEscape: (() => void) | null = null;
     const setPresetMenuOpen = (open: boolean) => {
       this.presetMenuEl.classList.toggle('open', open);
       this.presetTriggerBtn.classList.toggle('open', open);
       this.presetTriggerBtn.setAttribute('aria-expanded', String(open));
+      releasePresetEscape?.();
+      releasePresetEscape = open ? pushBenchEscape(() => setPresetMenuOpen(false)) : null;
     };
 
     this.presetTriggerBtn.addEventListener('click', (e) => {
@@ -966,52 +957,18 @@ export class MimeographistStudio {
       });
     });
 
-    // Shortcuts popover toggle (?)
-    const closeShortcuts = () => {
-      this.shortcutsPopoverEl.classList.remove('open');
-      this.shortcutsBtnEl.classList.remove('active');
-    };
-    this.shortcutsBtnEl.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const willOpen = !this.shortcutsPopoverEl.classList.contains('open');
-      this.shortcutsPopoverEl.classList.toggle('open', willOpen);
-      this.shortcutsBtnEl.classList.toggle('active', willOpen);
-    });
-    this.q('#btn-close-shortcuts').addEventListener('click', closeShortcuts);
-    document.addEventListener('click', (e) => {
-      if (
-        this.shortcutsPopoverEl.classList.contains('open') &&
-        !(e.target as HTMLElement).closest('#shortcuts-popover') &&
-        !(e.target as HTMLElement).closest('#btn-shortcuts')
-      ) {
-        closeShortcuts();
-      }
-    });
+    // ? button opens the shared bench key legend (same list as the ? key and ctrl/cmd+K)
+    this.shortcutsBtnEl.addEventListener('click', () => this.benchCommands.registry.run('bench.legend'));
 
-    // Drag-and-drop custom artwork directly onto viewport stage
-    let dragDepth = 0;
-    this.viewportEl.addEventListener('dragenter', (e) => {
-      if (!e.dataTransfer?.types.includes('Files')) return;
-      e.preventDefault();
-      dragDepth++;
-      this.viewportEl.classList.add('drag-over');
-    });
-    this.viewportEl.addEventListener('dragover', (e) => {
-      if (!e.dataTransfer?.types.includes('Files')) return;
-      e.preventDefault();
-    });
-    this.viewportEl.addEventListener('dragleave', () => {
-      dragDepth = Math.max(0, dragDepth - 1);
-      if (dragDepth === 0) this.viewportEl.classList.remove('drag-over');
-    });
-    this.viewportEl.addEventListener('drop', (e) => {
-      e.preventDefault();
-      dragDepth = 0;
-      this.viewportEl.classList.remove('drag-over');
-      const file = e.dataTransfer?.files?.[0];
-      if (file && file.type.startsWith('image/')) {
-        this.handleCustomPhotoFile(file);
-      }
+    // Drag-and-drop custom artwork directly onto the stage (shared bench scrim)
+    attachDropzoneScrim(this.viewportEl, {
+      title: 'DROP ARTWORK TO PREVIEW',
+      subtitle: 'PNG / JPG / WEBP · SHOWN UNDER THE TEXTURE IN PHOTO MODE',
+      onFiles: (files) => {
+        const file = Array.from(files).find((f) => f.type.startsWith('image/'));
+        if (file) this.handleCustomPhotoFile(file);
+        else this.showToast('DROP AN IMAGE FILE (PNG / JPG / WEBP)', 'warn');
+      },
     });
 
     // Aspect ratios & custom W × H inputs
@@ -1030,9 +987,11 @@ export class MimeographistStudio {
       this.state.customHeight = h;
       this.customWInputEl.value = String(w);
       this.customHInputEl.value = String(h);
-      if (this.state.aspectId === 'custom') {
-        this.renderTexture(true);
-      }
+      const cur = this.getActiveDimensions();
+      if (this.state.aspectId !== 'custom' && cur.width === w && cur.height === h) return;
+      this.state.aspectId = 'custom';
+      this.syncToolbarStates();
+      this.renderTexture(true);
     };
     this.customWInputEl.addEventListener('change', onCustomDimChange);
     this.customHInputEl.addEventListener('change', onCustomDimChange);
@@ -1084,6 +1043,17 @@ export class MimeographistStudio {
     this.seedInputEl.addEventListener('change', () => {
       const cleaned = this.seedInputEl.value.trim().toUpperCase() || randomSeedString();
       this.pushSeed(cleaned);
+    });
+    // Enter commits and Escape reverts; both drop focus so SPACE / arrows go back to seeds
+    this.seedInputEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        this.seedInputEl.blur();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        this.seedInputEl.value = this.state.seed;
+        this.seedInputEl.blur();
+      }
     });
 
     this.q('#btn-randomize').addEventListener('click', () => {
@@ -1150,15 +1120,26 @@ export class MimeographistStudio {
       this.packStatusEl.textContent = `READY TO GENERATE ${packCount} ${fmtLabel} TEXTURES`;
     };
 
+    let releasePackEscape: (() => void) | null = null;
+    const packEscape = () => {
+      // ESC can't abort a running export; keep the modal on the escape stack until it finishes
+      if (this.packRunning) releasePackEscape = pushBenchEscape(packEscape);
+      else closePack();
+    };
+
     this.q('#btn-open-pack').addEventListener('click', () => {
       this.packModalEl.style.display = 'flex';
       this.packProgressBarEl.style.width = '0%';
       updatePackPrompt();
+      releasePackEscape?.();
+      releasePackEscape = pushBenchEscape(packEscape);
     });
 
     const closePack = () => {
       if (this.packRunning) return;
       this.packModalEl.style.display = 'none';
+      releasePackEscape?.();
+      releasePackEscape = null;
     };
 
     this.q('#btn-close-pack').addEventListener('click', closePack);
@@ -1190,59 +1171,27 @@ export class MimeographistStudio {
 
     this.packStartBtn.addEventListener('click', () => this.runBatchPackExport(packCount, packFmt));
 
-    // Viewport pan & zoom
-    this.q('#zoom-in').addEventListener('click', () => this.setZoom(this.state.zoom * 1.25));
-    this.q('#zoom-out').addEventListener('click', () => this.setZoom(this.state.zoom / 1.25));
-    this.q('#zoom-fit').addEventListener('click', () => this.fitViewport());
-    this.q('#zoom-readout').addEventListener('click', () => {
-      this.state.panX = 0;
-      this.state.panY = 0;
-      this.setZoom(1);
-    });
-
-    let dragging = false;
-    let lastX = 0;
-    let lastY = 0;
-
-    this.viewportEl.addEventListener('pointerdown', (e) => {
-      if (
-        (e.target as HTMLElement).closest('.viewport-zoom-controls') ||
-        (e.target as HTMLElement).closest('.viewport-overlay-tr')
-      ) {
-        return;
-      }
-      dragging = true;
-      lastX = e.clientX;
-      lastY = e.clientY;
-      this.viewportEl.classList.add('panning');
-      this.viewportEl.setPointerCapture(e.pointerId);
-    });
-
-    this.viewportEl.addEventListener('pointermove', (e) => {
-      if (!dragging) return;
-      this.state.panX += e.clientX - lastX;
-      this.state.panY += e.clientY - lastY;
-      lastX = e.clientX;
-      lastY = e.clientY;
-      this.applyArtboardTransform();
-    });
-
-    const endDrag = () => {
-      dragging = false;
-      this.viewportEl.classList.remove('panning');
-    };
-    this.viewportEl.addEventListener('pointerup', endDrag);
-    this.viewportEl.addEventListener('pointercancel', endDrag);
-
-    this.viewportEl.addEventListener(
-      'wheel',
-      (e) => {
-        e.preventDefault();
-        const factor = e.deltaY < 0 ? 1.12 : 0.89;
-        this.setZoom(this.state.zoom * factor);
+    // Viewport pan & zoom: shared bench controller (scroll pans, ctrl/cmd+scroll and
+    // pinch zoom around the cursor, left/space/middle-drag pans).
+    this.viewport = createViewportController({
+      stageEl: this.viewportEl,
+      surfaceEl: this.stageWrapEl,
+      getDocSize: () =>
+        this.currentDoc
+          ? { width: this.currentDoc.width, height: this.currentDoc.height }
+          : this.getActiveDimensions(),
+      padding: 32,
+      // The artboard has no left-click tools of its own, so left-drag pans from anywhere
+      panOnLeftDrag: 'anywhere',
+      onChange: (vs) => {
+        this.zoomReadoutEl.textContent = `${Math.round(vs.zoom * 100)}%`;
       },
-      { passive: false }
-    );
+      canStartPan: (ev) => !(ev.target as HTMLElement).closest('.viewport-zoom-controls'),
+    });
+    this.q('#zoom-in').addEventListener('click', () => this.viewport.zoomBy(1.25));
+    this.q('#zoom-out').addEventListener('click', () => this.viewport.zoomBy(1 / 1.25));
+    this.q('#zoom-fit').addEventListener('click', () => this.fitViewport());
+    this.q('#zoom-readout').addEventListener('click', () => this.viewport.setZoom(1));
 
     window.addEventListener('resize', () => this.fitViewport());
   }
@@ -1289,78 +1238,155 @@ export class MimeographistStudio {
       this.scheduleRender();
       this.showToast(`LOADED DENSITY MASK: ${file.name.toUpperCase()}`);
     } catch {
-      this.showToast('COULD NOT READ IMAGE/SVG MASK');
+      this.showToast('COULD NOT READ IMAGE/SVG MASK', 'warn');
     }
   }
 
-  private bindGlobalShortcuts(): void {
+  /**
+   * Every hotkey and toolbar action goes through the shared bench registry, so the
+   * keys, the ctrl/cmd+K palette and the ? legend always agree.
+   */
+  private installCommands(): void {
+    this.benchCommands = installBenchCommands({
+      currentApp: 'mimeographist',
+      onThemeChange: () => this.applyTheme(getBenchTheme(), false),
+    });
+    const idle = () => this.packModalEl.style.display === 'none';
+    const click = (sel: string) => () => (this.q(sel) as HTMLButtonElement).click();
+
+    const cmds: BenchCommand[] = [
+      ...GENERATORS.map((g, i): BenchCommand => ({
+        id: `mimeo.gen.${g.id}`,
+        label: `ENGINE ${g.code} ${g.shortName}`,
+        group: 'ENGINE',
+        kbd: BENCH_GENERATOR_KBD[i],
+        aliases: [g.name, 'generator', 'engine'],
+        when: idle,
+        run: () => this.switchGenerator(g.id),
+      })),
+      {
+        id: 'mimeo.seed.random',
+        label: 'NEW RANDOM SEED',
+        group: 'SEED',
+        kbd: 'space',
+        aliases: ['randomize', 'reroll'],
+        when: idle,
+        // The SPACE key path is handled in bindSpaceTap (tap = reroll, hold = pan)
+        run: (ev) => {
+          if (!ev) this.pushSeed(randomSeedString());
+        },
+      },
+      {
+        id: 'mimeo.seed.prev',
+        label: 'PREVIOUS SEED',
+        group: 'SEED',
+        kbd: 'arrowleft,[',
+        when: idle,
+        run: () => this.stepSeedHistory(-1),
+      },
+      {
+        id: 'mimeo.seed.next',
+        label: 'NEXT SEED (ROLLS NEW AT THE END)',
+        group: 'SEED',
+        kbd: 'arrowright,]',
+        when: idle,
+        run: () => {
+          if (this.state.historyIndex < this.state.seedHistory.length - 1) this.stepSeedHistory(1);
+          else this.pushSeed(randomSeedString());
+        },
+      },
+      {
+        id: 'mimeo.shuffle',
+        label: 'SHUFFLE ENGINE SLIDERS',
+        group: 'ENGINE',
+        kbd: 'r',
+        aliases: ['randomize params'],
+        when: idle,
+        run: () => this.randomizeActiveEngineParams(),
+      },
+      { id: 'mimeo.reset.engine', label: 'RESET ENGINE SLIDERS', group: 'ENGINE', run: click('#btn-reset-gen') },
+      { id: 'mimeo.reset.layer2', label: 'RESET LAYER 02', group: 'ENGINE', run: click('#btn-reset-comp') },
+      { id: 'mimeo.reset.post', label: 'RESET POST', group: 'ENGINE', run: click('#btn-reset-distort') },
+      {
+        id: 'mimeo.invert',
+        label: 'INVERT PAPER & INK',
+        group: 'INK',
+        kbd: 'i',
+        when: idle,
+        run: click('#btn-invert'),
+      },
+      { id: 'mimeo.mask', label: 'UPLOAD DENSITY MASK…', group: 'INK', aliases: ['exposure', 'image'], run: click('#btn-upload-mask') },
+      {
+        id: 'mimeo.preview.cycle',
+        label: 'CYCLE PREVIEW (SOLO / TYPE / PHOTO)',
+        group: 'VIEW',
+        kbd: 'p',
+        when: idle,
+        run: () => {
+          const order: PreviewContextId[] = ['solo', 'over-type', 'over-photo'];
+          this.state.previewContext = order[(order.indexOf(this.state.previewContext) + 1) % order.length];
+          this.syncToolbarStates();
+          this.refreshSvgOnly();
+        },
+      },
+      { id: 'mimeo.preview.photo', label: 'UPLOAD PREVIEW PHOTO…', group: 'VIEW', aliases: ['backdrop', 'image'], run: click('#btn-upload-photo') },
+      { id: 'mimeo.wire', label: 'TOGGLE VECTOR WIREFRAME', group: 'VIEW', kbd: 'w', when: idle, run: click('#btn-wireframe') },
+      { id: 'mimeo.fit', label: 'FIT CANVAS', group: 'VIEW', kbd: '0', when: idle, run: () => this.fitViewport() },
+      { id: 'mimeo.zoom.100', label: 'ZOOM TO 100%', group: 'VIEW', run: () => this.viewport.setZoom(1) },
+      { id: 'mimeo.copy', label: 'COPY SVG MARKUP', group: 'OUTPUT', kbd: 'c', when: idle, run: () => void this.copySvgToClipboard() },
+      { id: 'mimeo.export.svg', label: 'EXPORT .SVG', group: 'OUTPUT', aliases: ['download', 'save'], run: click('#btn-dl-svg') },
+      { id: 'mimeo.export.png', label: 'EXPORT .PNG', group: 'OUTPUT', aliases: ['download', 'save', 'raster'], run: click('#btn-dl-png') },
+      { id: 'mimeo.export.scale', label: 'CYCLE PNG SCALE (1× / 2× / 4×)', group: 'OUTPUT', aliases: ['dpi'], run: click('#btn-png-scale') },
+      { id: 'mimeo.export.zip', label: 'BATCH PACK .ZIP…', group: 'OUTPUT', aliases: ['batch', 'download'], run: click('#btn-open-pack') },
+      { id: 'mimeo.share', label: 'COPY SHARE LINK', group: 'OUTPUT', aliases: ['url', 'link'], run: click('#btn-share') },
+      { id: 'mimeo.json.save', label: 'SAVE SETTINGS .JSON', group: 'OUTPUT', aliases: ['preset'], run: click('#btn-save-json') },
+      { id: 'mimeo.json.load', label: 'LOAD SETTINGS .JSON…', group: 'OUTPUT', aliases: ['preset', 'open'], run: click('#btn-load-json') },
+      ...getAcceptingBenchApps('plate-image', 'mimeographist').map(
+        (app): BenchCommand => ({
+          id: `mimeo.send.${app.id}`,
+          label: `SEND TEXTURE TO ${app.name.toUpperCase()}`,
+          group: 'SEND',
+          aliases: ['handoff', 'transfer'],
+          run: () => this.sendTextureToStudio(app.id),
+        })
+      ),
+      ...PRESETS.map(
+        (p): BenchCommand => ({
+          id: `mimeo.preset.${p.id}`,
+          label: `PRESET ${p.name}`,
+          group: 'PRESET',
+          aliases: [GENERATOR_MAP[p.generator].shortName],
+          run: () => this.applyPreset(p, false),
+        })
+      ),
+    ];
+    this.benchCommands.registry.register(cmds);
+    this.bindSpaceTap();
+  }
+
+  /**
+   * SPACE is shared with the bench viewport: hold + drag pans the stage, a plain tap
+   * rolls a new seed. The reroll waits for keyup so a pan never also changes the seed.
+   */
+  private bindSpaceTap(): void {
+    let armed = false;
     window.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') {
-        if (this.presetMenuEl.classList.contains('open')) {
-          this.presetMenuEl.classList.remove('open');
-          this.presetTriggerBtn.classList.remove('open');
-          this.presetTriggerBtn.setAttribute('aria-expanded', 'false');
-          return;
-        }
-        if (this.shortcutsPopoverEl.classList.contains('open')) {
-          this.shortcutsPopoverEl.classList.remove('open');
-          this.shortcutsBtnEl.classList.remove('active');
-          return;
-        }
-        if (this.packModalEl.style.display !== 'none' && !this.packRunning) {
-          this.packModalEl.style.display = 'none';
-          return;
-        }
-      }
-
-      const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'SELECT' || target.tagName === 'TEXTAREA')) {
-        return;
-      }
+      if (e.code !== 'Space' || e.repeat) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (isEditableTarget(e.target) || isKeyOwnedByFocusedControl(e)) return;
       if (this.packModalEl.style.display !== 'none') return;
-
-      if (e.code === 'Space') {
-        e.preventDefault();
-        this.pushSeed(randomSeedString());
-      } else if (e.key === 'ArrowLeft' || e.key === '[') {
-        e.preventDefault();
-        this.stepSeedHistory(-1);
-      } else if (e.key === 'ArrowRight' || e.key === ']') {
-        e.preventDefault();
-        if (this.state.historyIndex < this.state.seedHistory.length - 1) {
-          this.stepSeedHistory(1);
-        } else {
-          this.pushSeed(randomSeedString());
-        }
-      } else if ((e.key === 'r' || e.key === 'R') && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        e.preventDefault();
-        this.randomizeActiveEngineParams();
-      } else if (e.key === 'i' || e.key === 'I') {
-        this.state.invert = !this.state.invert;
-        this.syncToolbarStates();
-        this.refreshSvgOnly();
-      } else if (e.key === 'p' || e.key === 'P') {
-        const order: PreviewContextId[] = ['solo', 'over-type', 'over-photo'];
-        const nextIdx = (order.indexOf(this.state.previewContext) + 1) % order.length;
-        this.state.previewContext = order[nextIdx];
-        this.syncToolbarStates();
-        this.refreshSvgOnly();
-      } else if (e.key === 'w' || e.key === 'W') {
-        this.state.wireframe = !this.state.wireframe;
-        this.syncToolbarStates();
-        this.refreshSvgOnly();
-      } else if (e.key === '?') {
-        const willOpen = !this.shortcutsPopoverEl.classList.contains('open');
-        this.shortcutsPopoverEl.classList.toggle('open', willOpen);
-        this.shortcutsBtnEl.classList.toggle('active', willOpen);
-      } else if (e.key === 'c' && !e.ctrlKey && !e.metaKey) {
-        this.copySvgToClipboard();
-      } else if (e.key === '0') {
-        this.fitViewport();
-      } else if (e.key >= '1' && e.key <= '5') {
-        const idx = Number(e.key) - 1;
-        if (GENERATORS[idx]) this.switchGenerator(GENERATORS[idx].id);
-      }
+      armed = true;
+    });
+    this.viewportEl.addEventListener('pointerdown', () => {
+      armed = false;
+    });
+    window.addEventListener('blur', () => {
+      armed = false;
+    });
+    window.addEventListener('keyup', (e) => {
+      if (e.code !== 'Space' || !armed) return;
+      armed = false;
+      this.pushSeed(randomSeedString());
     });
   }
 
@@ -1594,7 +1620,7 @@ export class MimeographistStudio {
     const isDryBrush =
       this.state.generatorId === 'brutalist-grit' &&
       String(this.state.paramsByGen['brutalist-grit']?.profile ?? '') === 'dry-brush';
-    this.maskClearBtn.style.display = hasCustom ? 'inline-block' : 'none';
+    this.maskClearBtn.disabled = !hasCustom;
     this.maskStatusEl.style.display = hasCustom ? 'block' : 'none';
     this.maskStatusEl.textContent = hasCustom
       ? `CUSTOM MASK: ${this.state.customDensityMap!.name}`
@@ -2109,7 +2135,12 @@ export class MimeographistStudio {
     const pal = getBenchPalette(this.state.paletteId);
     const palShort = pal.name.split(' / ')[0];
     const aspectShort = this.state.aspectId === 'LETTER' ? 'LTR' : this.state.aspectId === 'custom' ? 'W×H' : this.state.aspectId;
-    setBadge('format', this.state.openSections.format ? '' : `${aspectShort} · ${palShort}`, false);
+    setBadge('format', this.state.openSections.format ? '' : aspectShort, false);
+    setBadge(
+      'ink',
+      this.state.openSections.ink ? '' : `${palShort}${this.state.invert ? ' · INV' : ''}`,
+      false
+    );
 
     if (this.state.openSections.density) {
       setBadge('density', '', false);
@@ -2148,12 +2179,12 @@ export class MimeographistStudio {
     this.root.querySelectorAll<HTMLButtonElement>('#aspect-row .seg-btn').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.aspect === this.state.aspectId);
     });
+    // W × H always shows the active size; typing a new one switches to W×H (custom)
     const isCustom = this.state.aspectId === 'custom';
-    this.customDimRowEl.style.display = isCustom ? 'flex' : 'none';
-    if (isCustom) {
-      this.customWInputEl.value = String(this.state.customWidth);
-      this.customHInputEl.value = String(this.state.customHeight);
-    }
+    const dims = this.getActiveDimensions();
+    this.customDimRowEl.classList.toggle('is-custom', isCustom);
+    if (document.activeElement !== this.customWInputEl) this.customWInputEl.value = String(dims.width);
+    if (document.activeElement !== this.customHInputEl) this.customHInputEl.value = String(dims.height);
     this.root.querySelectorAll<HTMLButtonElement>('.swatch-btn').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.palette === this.state.paletteId);
     });
@@ -2162,13 +2193,15 @@ export class MimeographistStudio {
     });
 
     const isPhoto = this.state.previewContext === 'over-photo';
-    this.photoUploadBtn.style.display = isPhoto ? 'inline-flex' : 'none';
-    this.photoResetBtn.style.display = isPhoto && this.state.customPhotoUrl ? 'inline-flex' : 'none';
+    // Always present so the toolbar never reflows; uploading switches to PHOTO
+    this.photoUploadBtn.classList.toggle('is-live', isPhoto);
+    this.photoResetBtn.disabled = !this.state.customPhotoUrl;
     this.wireBtnEl.classList.toggle('active', this.state.wireframe);
     this.pngScaleBtnEl.textContent = `${this.state.pngScale}×`;
 
     const invertBtn = this.q('#btn-invert');
     invertBtn.classList.toggle('active', this.state.invert);
+    this.syncSectionBadges();
 
     this.syncPresetHighlight();
     this.syncAccordions();
@@ -2332,7 +2365,7 @@ export class MimeographistStudio {
           this.showBenchReturnBanner(returnCtx, `${sourceAppName} PLATE`);
         }
       } catch {
-        this.showToast('COULD NOT DECODE INCOMING BENCH PLATE');
+        this.showToast('COULD NOT DECODE INCOMING BENCH PLATE', 'warn');
       }
     }
   }
@@ -2430,12 +2463,12 @@ export class MimeographistStudio {
       this.presetTriggerNameEl.textContent = matched.name;
       const isMod = !this.state.activePresetId && this.state.presetModified;
       this.presetTriggerModEl.style.display = isMod ? 'inline-block' : 'none';
-      this.presetFactoryBtn.style.display = isMod ? 'inline-flex' : 'none';
+      this.presetFactoryBtn.disabled = !isMod;
     } else {
       const gen = GENERATOR_MAP[this.state.generatorId];
       this.presetTriggerNameEl.textContent = `${gen.code} CUSTOM`;
       this.presetTriggerModEl.style.display = 'none';
-      this.presetFactoryBtn.style.display = 'none';
+      this.presetFactoryBtn.disabled = true;
     }
 
     if (this.themeBtnEl) {
@@ -2617,27 +2650,7 @@ export class MimeographistStudio {
   }
 
   private fitViewport(): void {
-    if (!this.currentDoc) return;
-    const rect = this.viewportEl.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return;
-
-    const pad = rect.width < 640 ? 36 : 64;
-    const scaleX = (rect.width - pad) / this.currentDoc.width;
-    const scaleY = (rect.height - pad) / this.currentDoc.height;
-    this.state.zoom = Math.max(0.15, Math.min(1.5, Math.min(scaleX, scaleY)));
-    this.state.panX = 0;
-    this.state.panY = 0;
-    this.applyArtboardTransform();
-  }
-
-  private setZoom(next: number): void {
-    this.state.zoom = Math.max(0.15, Math.min(5, next));
-    this.applyArtboardTransform();
-  }
-
-  private applyArtboardTransform(): void {
-    this.stageWrapEl.style.transform = `translate(${this.state.panX}px, ${this.state.panY}px) scale(${this.state.zoom})`;
-    this.zoomReadoutEl.textContent = `${Math.round(this.state.zoom * 100)}%`;
+    this.viewport?.fit();
   }
 
   private buildStatePayload(): ShareableStatePayload {
@@ -2665,11 +2678,10 @@ export class MimeographistStudio {
     const hash = encodeStateToHash(this.buildStatePayload());
     window.history.replaceState(null, '', hash);
     const fullUrl = window.location.href;
-    try {
-      await navigator.clipboard.writeText(fullUrl);
+    if (await copyTextToClipboard(fullUrl)) {
       this.showToast('SHAREABLE PRESET LINK COPIED TO CLIPBOARD');
-    } catch {
-      this.showToast('URL HASH UPDATED — COPY FROM ADDRESS BAR');
+    } else {
+      this.showToast('URL HASH UPDATED — COPY FROM ADDRESS BAR', 'warn');
     }
   }
 
@@ -2698,7 +2710,7 @@ export class MimeographistStudio {
       requestAnimationFrame(() => this.fitViewport());
       this.showToast(`LOADED PRESET (${parsed.s})`);
     } catch {
-      this.showToast('INVALID MIMEOGRAPHIST JSON PRESET FILE');
+      this.showToast('INVALID MIMEOGRAPHIST JSON PRESET FILE', 'warn');
     }
   }
 
@@ -2830,15 +2842,14 @@ export class MimeographistStudio {
   private async copySvgToClipboard(): Promise<void> {
     if (!this.currentDoc) return;
     const prettySvg = this.buildExportSvg(true, true);
-    try {
-      await navigator.clipboard.writeText(prettySvg);
+    if (await copyTextToClipboard(prettySvg)) {
       this.showToast(
         this.hasCustomPhotoExport()
           ? 'PHOTO + TEXTURE SVG COPIED — PASTE INTO FIGMA / ILLUSTRATOR'
           : 'SVG COPIED TO CLIPBOARD — PASTE INTO FIGMA / ILLUSTRATOR'
       );
-    } catch {
-      this.showToast('CLIPBOARD BLOCKED — USE EXPORT .SVG');
+    } else {
+      this.showToast('CLIPBOARD BLOCKED — USE EXPORT .SVG', 'warn');
     }
   }
 
@@ -2889,7 +2900,7 @@ export class MimeographistStudio {
         this.showToast(`EXPORTED ${outW}×${outH} PNG`);
       }
     } catch {
-      this.showToast('PNG EXPORT FAILED');
+      this.showToast('PNG EXPORT FAILED', 'warn');
     }
   }
 
@@ -2924,12 +2935,7 @@ export class MimeographistStudio {
     return svg;
   }
 
-  private showToast(msg: string): void {
-    this.toastEl.textContent = msg;
-    this.toastEl.classList.add('visible');
-    if (this.toastTimer !== null) window.clearTimeout(this.toastTimer);
-    this.toastTimer = window.setTimeout(() => {
-      this.toastEl.classList.remove('visible');
-    }, 2400);
+  private showToast(msg: string, tone: 'default' | 'signal' | 'warn' = 'default'): void {
+    showBenchToast(msg, { tone });
   }
 }

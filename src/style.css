@@ -1,8 +1,10 @@
 @import 'brutalbench/tokens.css';
 @import 'brutalbench/shell.css';
+@import 'brutalbench/fonts.css';
 
 .studio {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: 48px 1fr;
   width: 100%;
   height: 100%;
@@ -198,13 +200,14 @@
 /* ==================== MAIN WORKSPACE ==================== */
 .workspace {
   display: grid;
-  grid-template-columns: 1fr var(--inspector-w);
+  grid-template-columns: minmax(0, 1fr) var(--inspector-w);
   min-height: 0;
   height: 100%;
 }
 
 .stage-column {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: 36px 1fr 38px;
   min-width: 0;
   min-height: 0;
@@ -499,10 +502,6 @@
   box-shadow: 0 0 0 1px #494741, 0 24px 64px rgba(0, 0, 0, 0.7);
 }
 
-.viewport.panning {
-  cursor: grabbing;
-}
-
 .artboard-stage-wrap {
   position: relative;
   flex-shrink: 0;
@@ -763,6 +762,7 @@
 }
 
 .photo-upload-btn {
+  display: inline-flex;
   align-items: center;
   justify-content: center;
   background: transparent;
@@ -781,6 +781,19 @@
 .photo-upload-btn:hover {
   background: var(--bg-elevated);
   color: var(--ink-primary);
+}
+
+.photo-upload-btn.is-live {
+  color: var(--ink-primary);
+}
+
+/* Disabled, never hidden: toolbar and header controls keep their positions */
+.photo-upload-btn:disabled,
+.preset-factory-btn:disabled,
+.micro-btn:disabled {
+  opacity: 0.32;
+  cursor: default;
+  pointer-events: none;
 }
 
 .viewport-zoom-controls {
@@ -812,60 +825,6 @@
 .zoom-btn:hover {
   background: var(--bg-elevated);
   color: var(--ink-primary);
-}
-
-/* Drag-and-drop overlay on stage */
-.drop-overlay {
-  position: absolute;
-  inset: 14px;
-  background: var(--drop-bg);
-  border: 1px dashed var(--accent-signal);
-  display: none;
-  align-items: center;
-  justify-content: center;
-  flex-direction: column;
-  gap: 6px;
-  z-index: 18;
-  pointer-events: none;
-}
-
-.viewport.drag-over .drop-overlay {
-  display: flex;
-}
-
-.drop-overlay strong {
-  font-family: var(--font-display);
-  font-size: 14px;
-  letter-spacing: 0.14em;
-  color: var(--ink-primary);
-}
-
-.drop-overlay span {
-  font-size: 10px;
-  color: var(--ink-secondary);
-  letter-spacing: 0.08em;
-}
-
-.toast {
-  position: absolute;
-  bottom: 14px;
-  left: 50%;
-  transform: translateX(-50%) translateY(8px);
-  background: var(--accent-paper);
-  color: var(--accent-void);
-  padding: 6px 14px;
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.1em;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.15s ease, transform 0.15s ease;
-  z-index: 20;
-}
-
-.toast.visible {
-  opacity: 1;
-  transform: translateX(-50%) translateY(0);
 }
 
 /* ==================== BOTTOM HUD BAR ==================== */
@@ -990,56 +949,6 @@
 }
 
 /* Shortcuts Popover */
-.shortcuts-popover {
-  position: absolute;
-  right: 10px;
-  bottom: 46px;
-  width: 300px;
-  background: var(--bg-panel);
-  border: 1px solid var(--border-bright);
-  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.8);
-  padding: 12px 14px;
-  z-index: 30;
-  display: none;
-}
-
-.shortcuts-popover.open {
-  display: block;
-}
-
-.shortcuts-pop-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 10px;
-  padding-bottom: 7px;
-  border-bottom: 1px solid var(--border-hard);
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.14em;
-  color: var(--ink-primary);
-}
-
-.shortcuts-grid {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 6px 12px;
-  align-items: center;
-  font-size: 10px;
-  color: var(--ink-secondary);
-}
-
-.shortcuts-grid kbd {
-  display: inline-block;
-  border: 1px solid var(--border-bright);
-  padding: 1px 5px;
-  color: var(--ink-primary);
-  background: var(--bg-app);
-  font-family: var(--font-mono);
-  font-size: 9px;
-  text-align: center;
-}
-
 /* ==================== RIGHT INSPECTOR ==================== */
 .inspector {
   background: var(--bg-panel);
@@ -1307,9 +1216,16 @@
 
 .custom-dim-row {
   display: flex;
+  opacity: 0.6;
+  transition: opacity 0.1s ease;
   align-items: center;
   gap: 6px;
   margin: -5px 0 11px;
+}
+
+.custom-dim-row.is-custom,
+.custom-dim-row:focus-within {
+  opacity: 1;
 }
 
 .dim-field {
@@ -1638,6 +1554,13 @@ input[type='range']::-moz-range-thumb {
   letter-spacing: 0.06em;
 }
 
+@media (max-width: 1180px) {
+  /* Mascot-only brand so the engine tabs and export buttons fit on small laptops */
+  .topbar .brand-wordmark {
+    display: none;
+  }
+}
+
 @media (max-width: 1080px) {
   .topbar {
     display: flex;
@@ -1645,6 +1568,9 @@ input[type='range']::-moz-range-thumb {
   }
   .mode-tabs {
     flex: 1;
+  }
+  .export-actions {
+    flex-shrink: 0;
   }
   .stage-dim-badge {
     display: none;
@@ -1688,7 +1614,7 @@ input[type='range']::-moz-range-thumb {
     padding: 0 12px;
   }
   .workspace {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(250px, 46dvh) 1fr;
   }
   .stage-column {
@@ -1768,11 +1694,41 @@ input[type='range']::-moz-range-thumb {
   .preset-menu {
     width: min(268px, calc(100vw - 16px));
   }
+  #btn-reset-photo {
+    display: none;
+  }
+  .photo-upload-btn {
+    padding: 0 6px;
+  }
+  .seed-cluster .hud-btn {
+    padding: 0 9px;
+  }
 }
 
 @media (max-width: 420px) {
-  .brand-wordmark {
-    height: 11px;
+  /* The mascot alone carries the brand on phones; the wordmark pushed SHARE off-screen */
+  .topbar .brand-wordmark {
+    display: none;
+  }
+  .preset-trigger {
+    min-width: 0;
+  }
+  .preset-trigger-name {
+    max-width: 72px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .preview-btn {
+    padding: 0 5px;
+  }
+  .seed-label {
+    display: none;
+  }
+  /* Phones: theme follows the system and wireframe is a desktop inspection tool */
+  .wire-btn,
+  .theme-btn,
+  .preset-factory-btn {
+    display: none;
   }
   #btn-share {
     padding: 0 7px;
