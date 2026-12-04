@@ -59,6 +59,7 @@ import {
 import { mountBenchReturnBar, mountBrandSwitcher } from 'brutalbench/switcher';
 import { getBenchTheme, initBenchTheme, setBenchTheme } from 'brutalbench/theme';
 import { createBenchSendToMenu } from 'brutalbench/tray';
+import { createViewportController, type ViewportController } from 'brutalbench/viewport';
 import { attachDropzoneScrim, showBenchToast } from 'brutalbench/toast';
 import { GeneratorWorkerClient } from '../browser/workerClient';
 import previewPhotoUrl from '../assets/preview-monoliths.jpg';
@@ -122,9 +123,6 @@ interface StudioState {
   paramsByGen: Record<GeneratorId, ParamValues>;
   distortion: GlobalDistortionParams;
   compositor: CompositorParams;
-  zoom: number;
-  panX: number;
-  panY: number;
 }
 
 /**
@@ -251,6 +249,7 @@ export class MimeographistStudio {
   private currentSvg = '';
   private renderScheduled = false;
   private hasInitialFit = false;
+  private viewport!: ViewportController;
   private copyCanvasTimer: number | null = null;
   private copyCanvasGen = 0;
   private packRunning = false;
@@ -352,9 +351,6 @@ export class MimeographistStudio {
       paramsByGen,
       distortion: { ...DEFAULT_DISTORTION, ...initialPreset.distortion },
       compositor: { ...DEFAULT_COMPOSITOR, ...(initialPreset.compositor ?? {}) },
-      zoom: 1,
-      panX: 0,
-      panY: 0,
     };
 
     // Restore shared URL state if present (#s=... or multi-param #s=...&bench=...)
@@ -1167,59 +1163,25 @@ export class MimeographistStudio {
 
     this.packStartBtn.addEventListener('click', () => this.runBatchPackExport(packCount, packFmt));
 
-    // Viewport pan & zoom
-    this.q('#zoom-in').addEventListener('click', () => this.setZoom(this.state.zoom * 1.25));
-    this.q('#zoom-out').addEventListener('click', () => this.setZoom(this.state.zoom / 1.25));
-    this.q('#zoom-fit').addEventListener('click', () => this.fitViewport());
-    this.q('#zoom-readout').addEventListener('click', () => {
-      this.state.panX = 0;
-      this.state.panY = 0;
-      this.setZoom(1);
-    });
-
-    let dragging = false;
-    let lastX = 0;
-    let lastY = 0;
-
-    this.viewportEl.addEventListener('pointerdown', (e) => {
-      if (
-        (e.target as HTMLElement).closest('.viewport-zoom-controls') ||
-        (e.target as HTMLElement).closest('.viewport-overlay-tr')
-      ) {
-        return;
-      }
-      dragging = true;
-      lastX = e.clientX;
-      lastY = e.clientY;
-      this.viewportEl.classList.add('panning');
-      this.viewportEl.setPointerCapture(e.pointerId);
-    });
-
-    this.viewportEl.addEventListener('pointermove', (e) => {
-      if (!dragging) return;
-      this.state.panX += e.clientX - lastX;
-      this.state.panY += e.clientY - lastY;
-      lastX = e.clientX;
-      lastY = e.clientY;
-      this.applyArtboardTransform();
-    });
-
-    const endDrag = () => {
-      dragging = false;
-      this.viewportEl.classList.remove('panning');
-    };
-    this.viewportEl.addEventListener('pointerup', endDrag);
-    this.viewportEl.addEventListener('pointercancel', endDrag);
-
-    this.viewportEl.addEventListener(
-      'wheel',
-      (e) => {
-        e.preventDefault();
-        const factor = e.deltaY < 0 ? 1.12 : 0.89;
-        this.setZoom(this.state.zoom * factor);
+    // Viewport pan & zoom: shared bench controller (scroll pans, ctrl/cmd+scroll and
+    // pinch zoom around the cursor, space/middle-drag or drag on the backdrop pans).
+    this.viewport = createViewportController({
+      stageEl: this.viewportEl,
+      surfaceEl: this.stageWrapEl,
+      getDocSize: () =>
+        this.currentDoc
+          ? { width: this.currentDoc.width, height: this.currentDoc.height }
+          : this.getActiveDimensions(),
+      padding: 32,
+      onChange: (vs) => {
+        this.zoomReadoutEl.textContent = `${Math.round(vs.zoom * 100)}%`;
       },
-      { passive: false }
-    );
+      canStartPan: (ev) => !(ev.target as HTMLElement).closest('.viewport-zoom-controls'),
+    });
+    this.q('#zoom-in').addEventListener('click', () => this.viewport.zoomBy(1.25));
+    this.q('#zoom-out').addEventListener('click', () => this.viewport.zoomBy(1 / 1.25));
+    this.q('#zoom-fit').addEventListener('click', () => this.fitViewport());
+    this.q('#zoom-readout').addEventListener('click', () => this.viewport.setZoom(1));
 
     window.addEventListener('resize', () => this.fitViewport());
   }
@@ -2594,27 +2556,7 @@ export class MimeographistStudio {
   }
 
   private fitViewport(): void {
-    if (!this.currentDoc) return;
-    const rect = this.viewportEl.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return;
-
-    const pad = rect.width < 640 ? 36 : 64;
-    const scaleX = (rect.width - pad) / this.currentDoc.width;
-    const scaleY = (rect.height - pad) / this.currentDoc.height;
-    this.state.zoom = Math.max(0.15, Math.min(1.5, Math.min(scaleX, scaleY)));
-    this.state.panX = 0;
-    this.state.panY = 0;
-    this.applyArtboardTransform();
-  }
-
-  private setZoom(next: number): void {
-    this.state.zoom = Math.max(0.15, Math.min(5, next));
-    this.applyArtboardTransform();
-  }
-
-  private applyArtboardTransform(): void {
-    this.stageWrapEl.style.transform = `translate(${this.state.panX}px, ${this.state.panY}px) scale(${this.state.zoom})`;
-    this.zoomReadoutEl.textContent = `${Math.round(this.state.zoom * 100)}%`;
+    this.viewport?.fit();
   }
 
   private buildStatePayload(): ShareableStatePayload {

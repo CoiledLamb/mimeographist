@@ -500,12 +500,9 @@
   box-shadow: 0 0 0 1px #494741, 0 24px 64px rgba(0, 0, 0, 0.7);
 }
 
-.viewport.panning {
-  cursor: grabbing;
-}
-
 .artboard-stage-wrap {
   position: relative;
+  cursor: default;
   flex-shrink: 0;
   transform-origin: center center;
   will-change: transform;
