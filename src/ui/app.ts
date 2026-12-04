@@ -1172,7 +1172,7 @@ export class MimeographistStudio {
     this.packStartBtn.addEventListener('click', () => this.runBatchPackExport(packCount, packFmt));
 
     // Viewport pan & zoom: shared bench controller (scroll pans, ctrl/cmd+scroll and
-    // pinch zoom around the cursor, space/middle-drag or drag on the backdrop pans).
+    // pinch zoom around the cursor, left/space/middle-drag pans).
     this.viewport = createViewportController({
       stageEl: this.viewportEl,
       surfaceEl: this.stageWrapEl,
@@ -1181,6 +1181,8 @@ export class MimeographistStudio {
           ? { width: this.currentDoc.width, height: this.currentDoc.height }
           : this.getActiveDimensions(),
       padding: 32,
+      // The artboard has no left-click tools of its own, so left-drag pans from anywhere
+      panOnLeftDrag: 'anywhere',
       onChange: (vs) => {
         this.zoomReadoutEl.textContent = `${Math.round(vs.zoom * 100)}%`;
       },

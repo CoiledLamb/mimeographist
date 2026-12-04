@@ -504,7 +504,6 @@
 
 .artboard-stage-wrap {
   position: relative;
-  cursor: default;
   flex-shrink: 0;
   transform-origin: center center;
   will-change: transform;
