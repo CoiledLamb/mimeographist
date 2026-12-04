@@ -475,7 +475,7 @@ export class MimeographistStudio {
                     <span class="preset-trigger-caret">▾</span>
                   </button>
                   <button type="button" class="preset-step-btn" id="btn-preset-next" title="Next preset">›</button>
-                  <button type="button" class="preset-factory-btn" id="btn-preset-factory" title="Restore factory preset" style="display:none">↺</button>
+                  <button type="button" class="preset-factory-btn" id="btn-preset-factory" title="Restore factory preset" disabled>↺</button>
 
                   <div class="preset-menu" id="preset-menu" role="listbox">
                     ${GENERATORS.map((g) => {
@@ -511,8 +511,8 @@ export class MimeographistStudio {
                   <button class="preview-btn active" data-preview="solo">SOLO</button>
                   <button class="preview-btn" data-preview="over-type">TYPE</button>
                   <button class="preview-btn" data-preview="over-photo">PHOTO</button>
-                  <button class="photo-upload-btn" id="btn-upload-photo" style="display:none" title="Upload image for PHOTO preview (or drag & drop onto canvas)">IMG ↑</button>
-                  <button class="photo-upload-btn" id="btn-reset-photo" style="display:none" title="Restore built-in backdrop">×</button>
+                  <button class="photo-upload-btn" id="btn-upload-photo" title="Upload your own image for the PHOTO preview (or drop it on the canvas)">IMG ↑</button>
+                  <button class="photo-upload-btn" id="btn-reset-photo" title="Remove your image, back to the built-in backdrop" disabled>×</button>
                   <input type="file" id="photo-file-input" accept="image/*" style="display:none" />
                 </div>
                 <span id="bench-sendto-slot"></span>
@@ -592,7 +592,7 @@ export class MimeographistStudio {
                   }).join('')}
                   <button class="seg-btn" data-aspect="custom" title="Custom W × H dimensions">W×H</button>
                 </div>
-                <div class="custom-dim-row" id="custom-dim-row" style="display:none">
+                <div class="custom-dim-row" id="custom-dim-row">
                   <label class="dim-field"><span>W</span><input type="number" id="custom-w" min="320" max="2400" step="10" value="1080" /></label>
                   <span class="dim-x">×</span>
                   <label class="dim-field"><span>H</span><input type="number" id="custom-h" min="320" max="2400" step="10" value="1350" /></label>
@@ -622,7 +622,7 @@ export class MimeographistStudio {
                 </div>
                 <div class="head-actions">
                   <button class="micro-btn" id="btn-upload-mask" title="Drive density from your own PNG, JPG, or SVG">MASK ↑</button>
-                  <button class="micro-btn" id="btn-clear-mask" style="display:none" title="Remove uploaded density mask">CLEAR</button>
+                  <button class="micro-btn" id="btn-clear-mask" title="Remove uploaded density mask" disabled>CLEAR</button>
                 </div>
               </div>
               <div class="section-body">
@@ -971,9 +971,11 @@ export class MimeographistStudio {
       this.state.customHeight = h;
       this.customWInputEl.value = String(w);
       this.customHInputEl.value = String(h);
-      if (this.state.aspectId === 'custom') {
-        this.renderTexture(true);
-      }
+      const cur = this.getActiveDimensions();
+      if (this.state.aspectId !== 'custom' && cur.width === w && cur.height === h) return;
+      this.state.aspectId = 'custom';
+      this.syncToolbarStates();
+      this.renderTexture(true);
     };
     this.customWInputEl.addEventListener('change', onCustomDimChange);
     this.customHInputEl.addEventListener('change', onCustomDimChange);
@@ -1600,7 +1602,7 @@ export class MimeographistStudio {
     const isDryBrush =
       this.state.generatorId === 'brutalist-grit' &&
       String(this.state.paramsByGen['brutalist-grit']?.profile ?? '') === 'dry-brush';
-    this.maskClearBtn.style.display = hasCustom ? 'inline-block' : 'none';
+    this.maskClearBtn.disabled = !hasCustom;
     this.maskStatusEl.style.display = hasCustom ? 'block' : 'none';
     this.maskStatusEl.textContent = hasCustom
       ? `CUSTOM MASK: ${this.state.customDensityMap!.name}`
@@ -2154,12 +2156,12 @@ export class MimeographistStudio {
     this.root.querySelectorAll<HTMLButtonElement>('#aspect-row .seg-btn').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.aspect === this.state.aspectId);
     });
+    // W × H always shows the active size; typing a new one switches to W×H (custom)
     const isCustom = this.state.aspectId === 'custom';
-    this.customDimRowEl.style.display = isCustom ? 'flex' : 'none';
-    if (isCustom) {
-      this.customWInputEl.value = String(this.state.customWidth);
-      this.customHInputEl.value = String(this.state.customHeight);
-    }
+    const dims = this.getActiveDimensions();
+    this.customDimRowEl.classList.toggle('is-custom', isCustom);
+    if (document.activeElement !== this.customWInputEl) this.customWInputEl.value = String(dims.width);
+    if (document.activeElement !== this.customHInputEl) this.customHInputEl.value = String(dims.height);
     this.root.querySelectorAll<HTMLButtonElement>('.swatch-btn').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.palette === this.state.paletteId);
     });
@@ -2168,8 +2170,9 @@ export class MimeographistStudio {
     });
 
     const isPhoto = this.state.previewContext === 'over-photo';
-    this.photoUploadBtn.style.display = isPhoto ? 'inline-flex' : 'none';
-    this.photoResetBtn.style.display = isPhoto && this.state.customPhotoUrl ? 'inline-flex' : 'none';
+    // Always present so the toolbar never reflows; uploading switches to PHOTO
+    this.photoUploadBtn.classList.toggle('is-live', isPhoto);
+    this.photoResetBtn.disabled = !this.state.customPhotoUrl;
     this.wireBtnEl.classList.toggle('active', this.state.wireframe);
     this.pngScaleBtnEl.textContent = `${this.state.pngScale}×`;
 
@@ -2436,12 +2439,12 @@ export class MimeographistStudio {
       this.presetTriggerNameEl.textContent = matched.name;
       const isMod = !this.state.activePresetId && this.state.presetModified;
       this.presetTriggerModEl.style.display = isMod ? 'inline-block' : 'none';
-      this.presetFactoryBtn.style.display = isMod ? 'inline-flex' : 'none';
+      this.presetFactoryBtn.disabled = !isMod;
     } else {
       const gen = GENERATOR_MAP[this.state.generatorId];
       this.presetTriggerNameEl.textContent = `${gen.code} CUSTOM`;
       this.presetTriggerModEl.style.display = 'none';
-      this.presetFactoryBtn.style.display = 'none';
+      this.presetFactoryBtn.disabled = true;
     }
 
     if (this.themeBtnEl) {
