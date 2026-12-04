@@ -1298,7 +1298,7 @@
 }
 
 .seg-row.aspect-six {
-  grid-template-columns: repeat(6, 1fr);
+  grid-template-columns: repeat(5, minmax(0, 1fr));
 }
 
 .seg-row.stepped-control {

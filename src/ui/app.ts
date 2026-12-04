@@ -42,18 +42,29 @@ import {
   renderSvgToPngBytes,
 } from '../browser/io';
 import {
-  getBenchAsset,
+  type BenchAsset,
+  type BenchReturnContext,
+  type StudioBusController,
+  createStudioBusController,
   parseBenchHashParams,
-  putBenchAsset,
-  subscribeBenchEvents,
 } from 'brutalbench/bus';
-import { BenchAppId, resolveSiblingUrl } from 'brutalbench/apps';
+import type { BenchAppId } from 'brutalbench/apps';
+import { getBenchFormat } from 'brutalbench/formats';
+import { getBenchBrandLockup } from 'brutalbench/mascots';
+import {
+  getAllBenchPalettes,
+  getBenchPalette,
+  removeCustomBenchPalette,
+  subscribeBenchPalettes,
+} from 'brutalbench/palettes';
 import { mountBenchReturnBar, mountBrandSwitcher } from 'brutalbench/switcher';
 import { getBenchTheme, initBenchTheme, setBenchTheme } from 'brutalbench/theme';
+import { createBenchSendToMenu } from 'brutalbench/tray';
 import { GeneratorWorkerClient } from '../browser/workerClient';
-import { MASCOT_SVG, WORDMARK_SVG } from './wordmark';
 import previewPhotoUrl from '../assets/preview-monoliths.jpg';
 import previewCoverPlateUrl from '../assets/preview-cover-plate.jpg';
+
+const MASCOT_SVG = getBenchBrandLockup('mimeographist')?.mascot ?? '';
 import {
   DEFAULT_DISTORTION,
   GENERATOR_MAP,
@@ -277,9 +288,8 @@ export class MimeographistStudio {
   private presetMenuEl!: HTMLElement;
   private themeBtnEl!: HTMLButtonElement;
   private theme: 'dark' | 'light' = 'dark';
-  private benchReturnSessionId: string | null = null;
+  private busController!: StudioBusController;
   private benchReturnMode: 'cover-preview' | 'plate-image' | null = null;
-  private benchReturnApp: BenchAppId = 'bricoleur';
   private compatNoticeEl!: HTMLElement;
   private packPngBtnEl!: HTMLButtonElement;
   private seedInputEl!: HTMLInputElement;
@@ -377,7 +387,12 @@ export class MimeographistStudio {
         this.applyTheme(synced, false);
       }
     });
-    void this.initBenchHandoff(hashParams);
+    subscribeBenchPalettes(() => {
+      this.rebuildPaletteGrid();
+      this.syncToolbarStates();
+      this.refreshSvgOnly();
+    });
+    void this.initBenchHandoff();
   }
 
   private applyPayloadToState(payload: ShareableStatePayload): void {
@@ -390,7 +405,10 @@ export class MimeographistStudio {
       payload.a === 'custom' || ASPECT_RATIOS.some((a) => a.id === payload.a) ? payload.a : '4:5';
     if (payload.cw) this.state.customWidth = payload.cw;
     if (payload.ch) this.state.customHeight = payload.ch;
-    this.state.paletteId = PALETTES.some((p) => p.id === payload.p) ? payload.p : 'paper-ink';
+    this.state.paletteId =
+      getAllBenchPalettes().some((p) => p.id === payload.p) || payload.p.startsWith('pal-')
+        ? payload.p
+        : 'paper-ink';
     this.state.invert = Boolean(payload.i);
     this.state.activePresetId = null;
     this.state.lastPresetId = null;
@@ -411,12 +429,13 @@ export class MimeographistStudio {
   }
 
   private mountShell(): void {
+    const brandLockup = getBenchBrandLockup('mimeographist');
     this.root.innerHTML = `
       <div class="studio">
         <header class="topbar">
           <div class="brand" id="brand-launcher">
-            ${MASCOT_SVG}
-            ${WORDMARK_SVG}
+            ${brandLockup?.mascot ?? ''}
+            ${brandLockup?.wordmark ?? ''}
           </div>
           <nav class="mode-tabs" id="mode-tabs">
             ${GENERATORS.map(
@@ -499,9 +518,7 @@ export class MimeographistStudio {
                   <button class="photo-upload-btn" id="btn-reset-photo" style="display:none" title="Restore built-in backdrop">×</button>
                   <input type="file" id="photo-file-input" accept="image/*" style="display:none" />
                 </div>
-                <button class="bench-handoff-btn" id="btn-send-cover" title="Send this live texture recipe to BRICOLEUR cover studio">
-                  USE ON COVER →
-                </button>
+                <span id="bench-sendto-slot"></span>
                 <button class="wire-btn" id="btn-wireframe" title="Toggle SVG vector wireframe (W)">
                   <span class="wire-dot"></span>
                   <span>WIRE</span>
@@ -592,10 +609,13 @@ export class MimeographistStudio {
               <div class="section-body">
                 <input type="file" id="json-file-input" accept=".json,application/json" style="display:none" />
                 <div class="seg-row aspect-six" id="aspect-row">
-                  ${ASPECT_RATIOS.map(
-                    (a) =>
-                      `<button class="seg-btn" data-aspect="${a.id}" title="${a.printNote ? `${a.label} (${a.printNote})` : a.label}">${a.id === 'LETTER' ? 'LTR' : a.id}</button>`
-                  ).join('')}
+                  ${ASPECT_RATIOS.map((a) => {
+                    const short =
+                      a.id === 'LETTER'
+                        ? 'LTR'
+                        : a.id.replace('x', '×');
+                    return `<button class="seg-btn" data-aspect="${a.id}" title="${a.printNote ? `${a.label} (${a.printNote})` : a.label}">${short}</button>`;
+                  }).join('')}
                   <button class="seg-btn" data-aspect="custom" title="Custom W × H dimensions">W×H</button>
                 </div>
                 <div class="custom-dim-row" id="custom-dim-row" style="display:none">
@@ -884,10 +904,19 @@ export class MimeographistStudio {
       }
     });
 
-    // Send live texture recipe to BRICOLEUR cover studio
-    this.q('#btn-send-cover').addEventListener('click', () => {
-      void this.sendTextureToBricoleur(false);
-    });
+    // Capability-driven Send-To menu across all accepting BRUTALBENCH studios
+    const sendToSlot = this.root.querySelector<HTMLElement>('#bench-sendto-slot');
+    if (sendToSlot) {
+      sendToSlot.replaceWith(
+        createBenchSendToMenu({
+          currentApp: 'mimeographist',
+          kind: 'plate-image',
+          label: 'SEND TO ▾',
+          buttonClassName: 'bench-handoff-btn',
+          onSelectTarget: (targetApp) => this.sendTextureToStudio(targetApp),
+        })
+      );
+    }
 
     // Darkroom / Warm Archival Paper Light theme toggle
     this.themeBtnEl.addEventListener('click', () => {
@@ -1009,14 +1038,7 @@ export class MimeographistStudio {
     this.customHInputEl.addEventListener('change', onCustomDimChange);
 
     // Palettes
-    this.root.querySelectorAll<HTMLButtonElement>('.swatch-btn').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.state.paletteId = btn.dataset.palette as PaletteId;
-        this.markPresetModified();
-        this.syncToolbarStates();
-        this.refreshSvgOnly();
-      });
-    });
+    this.rebuildPaletteGrid();
 
     // Invert toggle
     this.q('#btn-invert').addEventListener('click', () => {
@@ -2084,7 +2106,7 @@ export class MimeographistStudio {
       el.innerHTML = `${live ? '<span class="badge-dot"></span>' : ''}<span>${text}</span>`;
     };
 
-    const pal = PALETTES.find((p) => p.id === this.state.paletteId) ?? PALETTES[0];
+    const pal = getBenchPalette(this.state.paletteId);
     const palShort = pal.name.split(' / ')[0];
     const aspectShort = this.state.aspectId === 'LETTER' ? 'LTR' : this.state.aspectId === 'custom' ? 'W×H' : this.state.aspectId;
     setBadge('format', this.state.openSections.format ? '' : `${aspectShort} · ${palShort}`, false);
@@ -2166,44 +2188,98 @@ export class MimeographistStudio {
     }
   }
 
-  private async initBenchHandoff(hashParams: Record<string, string>): Promise<void> {
-    if (hashParams.session) {
-      this.benchReturnSessionId = hashParams.session;
-    }
-    if (hashParams.from === 'tesselator' || hashParams.from === 'bricoleur') {
-      this.benchReturnApp = hashParams.from;
-    }
+  private rebuildPaletteGrid(): void {
+    const grid = this.root.querySelector<HTMLElement>('#palette-grid');
+    if (!grid) return;
+    const allPalettes = getAllBenchPalettes();
+    const activeSpec = getBenchPalette(this.state.paletteId);
+    grid.innerHTML = allPalettes
+      .map(
+        (pal) => `
+        <button class="swatch-btn${pal.id === this.state.paletteId ? ' active' : ''}" data-palette="${pal.id}" title="${pal.isCustom ? `${pal.name} (Shift+Click to remove)` : pal.name}">
+          <span
+            class="swatch-chip ${pal.bg === null ? 'alpha' : ''}"
+            style="background:${pal.bg ?? 'transparent'};--chip-fg:${pal.previewFg}"
+          ></span>
+          <span>${pal.name.split(' / ')[0]}</span>
+        </button>`
+      )
+      .join('');
 
-    if (hashParams.bench) {
-      const incoming = await getBenchAsset(hashParams.bench);
-      if (incoming) {
-        await this.applyIncomingBenchAsset(incoming);
+    let delBtn = this.root.querySelector<HTMLButtonElement>('#btn-del-custom-pal');
+    if (activeSpec.isCustom) {
+      if (!delBtn) {
+        delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.id = 'btn-del-custom-pal';
+        delBtn.className = 'micro-btn';
+        delBtn.style.marginTop = '4px';
+        delBtn.style.width = '100%';
+        grid.insertAdjacentElement('afterend', delBtn);
       }
+      delBtn.textContent = `REMOVE CUSTOM PALETTE (${activeSpec.name}) ×`;
+      delBtn.onclick = () => {
+        void removeCustomBenchPalette(activeSpec.id).then(() => {
+          this.state.paletteId = 'paper-ink';
+          this.rebuildPaletteGrid();
+          this.syncToolbarStates();
+          this.refreshSvgOnly();
+          this.showToast('REMOVED CUSTOM BUS PALETTE');
+        });
+      };
+    } else if (delBtn) {
+      delBtn.remove();
     }
 
-    subscribeBenchEvents((ev) => {
-      if (ev.type !== 'asset-pushed' || !ev.id) return;
-      if (ev.toApp && ev.toApp !== 'mimeographist') return;
-      if (ev.fromApp === 'mimeographist') return;
-      void getBenchAsset(ev.id).then((asset) => {
-        if (asset) void this.applyIncomingBenchAsset(asset);
+    grid.querySelectorAll<HTMLButtonElement>('.swatch-btn').forEach((btn) => {
+      btn.addEventListener('click', (ev) => {
+        const id = btn.dataset.palette as PaletteId;
+        const spec = getBenchPalette(id);
+        if (ev.shiftKey && spec.isCustom) {
+          void removeCustomBenchPalette(id).then(() => {
+            if (this.state.paletteId === id) this.state.paletteId = 'paper-ink';
+            this.rebuildPaletteGrid();
+            this.syncToolbarStates();
+            this.refreshSvgOnly();
+            this.showToast('REMOVED CUSTOM BUS PALETTE');
+          });
+          return;
+        }
+        this.state.paletteId = id;
+        this.markPresetModified();
+        this.rebuildPaletteGrid();
+        this.syncToolbarStates();
+        this.refreshSvgOnly();
       });
     });
   }
 
-  private async applyIncomingBenchAsset(asset: Awaited<ReturnType<typeof getBenchAsset>>): Promise<void> {
-    if (!asset) return;
-    if (asset.sessionId) {
-      this.benchReturnSessionId = asset.sessionId;
-    }
-    if (asset.fromApp === 'tesselator' || asset.fromApp === 'bricoleur') {
-      this.benchReturnApp = asset.fromApp;
-    }
-    const sourceAppName = this.benchReturnApp.toUpperCase();
+  private async initBenchHandoff(): Promise<void> {
+    this.busController = createStudioBusController({
+      appId: 'mimeographist',
+      onReceiveAsset: (asset, info) => this.applyIncomingBenchAsset(asset, info.returnContext),
+    });
+    await this.busController.init();
+  }
 
-    if (asset.recipeHash) {
+  private async applyIncomingBenchAsset(
+    asset: BenchAsset,
+    returnCtx: BenchReturnContext | null
+  ): Promise<void> {
+    const sourceAppName = (returnCtx?.fromAppName ?? asset.fromApp).toUpperCase();
+
+    if (asset.formatId && (asset.formatId === 'custom' || ASPECT_RATIOS.some((a) => a.id === asset.formatId))) {
+      this.state.aspectId = asset.formatId;
+    }
+    if (asset.paletteId) {
+      this.state.paletteId = asset.paletteId;
+    }
+
+    const recipePayload =
+      asset.recipe?.app === 'mimeographist' ? asset.recipe.payload : asset.recipeHash;
+    if (recipePayload) {
       const decoded = decodeStateFromHash(
-        asset.recipeHash.startsWith('#s=') ? asset.recipeHash : `#s=${asset.recipeHash}`
+        recipePayload.startsWith('#s=') ? recipePayload : `#s=${recipePayload}`
       );
       if (decoded) {
         this.applyPayloadToState(decoded);
@@ -2234,7 +2310,9 @@ export class MimeographistStudio {
       this.syncToolbarStates();
       this.renderTexture();
       this.showToast(`PREVIEWING ${sourceAppName}: ${this.state.customPhotoName.toUpperCase()}`);
-      this.showBenchReturnBanner(`${sourceAppName} POSTER`);
+      if (returnCtx) {
+        this.showBenchReturnBanner(returnCtx, `${sourceAppName} POSTER`);
+      }
     } else if (asset.kind === 'plate-image' && asset.blob) {
       try {
         const map = await loadBlobToDensityMap(asset.blob, asset.label || `${sourceAppName} PLATE`);
@@ -2250,101 +2328,83 @@ export class MimeographistStudio {
         this.syncToolbarStates();
         this.scheduleRender();
         this.showToast(`LOADED PLATE AS DENSITY MASK: ${map.name.toUpperCase()}`);
-        this.showBenchReturnBanner(`${sourceAppName} PLATE`);
+        if (returnCtx) {
+          this.showBenchReturnBanner(returnCtx, `${sourceAppName} PLATE`);
+        }
       } catch {
         this.showToast('COULD NOT DECODE INCOMING BENCH PLATE');
       }
     }
   }
 
-  private showBenchReturnBanner(contextLabel: string): void {
-    const targetName = this.benchReturnApp.toUpperCase();
+  private showBenchReturnBanner(returnCtx: BenchReturnContext, contextLabel: string): void {
     mountBenchReturnBar({
       tag: 'BRUTALBENCH',
       message: `TUNING FOR ${contextLabel}`,
-      ctaLabel: `← SEND BACK TO ${targetName}`,
-      onReturn: () => this.sendTextureToBricoleur(true),
+      ctaLabel: `← SEND BACK TO ${returnCtx.fromAppName}`,
+      onReturn: () => this.returnTextureToOrigin(),
       onDismiss: () => {
-        this.benchReturnSessionId = null;
+        this.busController.clearReturnContext();
         this.benchReturnMode = null;
       },
     });
   }
 
-  private async sendTextureToBricoleur(isRoundTrip: boolean): Promise<void> {
+  private buildBenchAssetPayload(kind: 'plate-image' | 'texture-recipe', isRoundTrip: boolean) {
     const payload = this.buildStatePayload();
     const hash = encodeStateToHash(payload);
     const rawCode = hash.startsWith('#s=') ? hash.slice(3) : hash;
     const gen = GENERATOR_MAP[this.state.generatorId];
+    const dims = this.getActiveDimensions();
     const svgBlob = new Blob([this.buildExportSvg(false, false)], {
       type: 'image/svg+xml;charset=utf-8',
     });
-    const targetApp: BenchAppId = isRoundTrip ? this.benchReturnApp : 'bricoleur';
-    const targetName = targetApp.toUpperCase();
-
-    const asset = await putBenchAsset({
-      kind: isRoundTrip && this.benchReturnMode === 'plate-image' ? 'plate-image' : 'texture-recipe',
-      fromApp: 'mimeographist',
-      toApp: targetApp,
-      sessionId: this.benchReturnSessionId ?? undefined,
-      label: `${gen.shortName} · ${this.state.seed}`,
-      recipeHash: hash,
-      blob: svgBlob,
-      mimeType: 'image/svg+xml',
-      meta: {
+    return {
+      rawCode,
+      input: {
+        kind,
+        label: `${gen.shortName} · ${this.state.seed}`,
+        recipeHash: hash,
+        recipe: { app: 'mimeographist' as const, payload: hash },
+        blob: svgBlob,
+        mimeType: 'image/svg+xml',
+        width: dims.width,
+        height: dims.height,
+        formatId: this.state.aspectId,
         paletteId: this.state.paletteId,
-        aspectId: this.state.aspectId,
-        roundTrip: isRoundTrip,
-        returnMode: this.benchReturnMode ?? 'texture',
+        hasAlpha: getBenchPalette(this.state.paletteId).bg === null,
+        meta: {
+          paletteId: this.state.paletteId,
+          aspectId: this.state.aspectId,
+          roundTrip: isRoundTrip,
+          returnMode: this.benchReturnMode ?? 'texture',
+        },
       },
+    };
+  }
+
+  private async returnTextureToOrigin(): Promise<void> {
+    const ctx = this.busController.getReturnContext();
+    if (!ctx) return;
+    const kind = this.benchReturnMode === 'plate-image' ? 'plate-image' : 'texture-recipe';
+    const { rawCode, input } = this.buildBenchAssetPayload(kind, true);
+    this.showToast(`RETURNING TO ${ctx.fromAppName} ✓`);
+    await this.busController.returnToOrigin(input, { tex: rawCode });
+  }
+
+  private async sendTextureToStudio(targetApp: BenchAppId): Promise<void> {
+    const kind: 'plate-image' | 'texture-recipe' =
+      targetApp === 'bricoleur' ? 'texture-recipe' : 'plate-image';
+    const { rawCode, input } = this.buildBenchAssetPayload(kind, false);
+    const res = await this.busController.sendToStudio(targetApp, input, {
+      openTab: true,
+      extraHashParams: { tex: rawCode },
     });
-
-    if (isRoundTrip && this.benchReturnSessionId) {
-      this.showToast(`RETURNING TO ${targetName} ✓`);
-      const fallbackUrl = resolveSiblingUrl(targetApp, {
-        bench: asset.id,
-        tex: rawCode,
-        session: this.benchReturnSessionId,
-      });
-
-      // Focus existing named origin tab directly (works reliably on same-origin user click)
-      let focusedOrigin = false;
-      try {
-        const originWin = window.open('', this.benchReturnSessionId);
-        if (originWin && originWin !== window && !originWin.closed && originWin.location.href !== 'about:blank') {
-          originWin.focus();
-          focusedOrigin = true;
-        } else if (originWin && originWin !== window && originWin.location.href === 'about:blank') {
-          originWin.close();
-        }
-      } catch {
-        // Ignore cross-window restrictions
-      }
-
-      if (window.opener && !window.opener.closed) {
-        try {
-          window.opener.focus();
-          focusedOrigin = true;
-        } catch {
-          // Focus may be restricted
-        }
-        window.close();
-        if (focusedOrigin) return;
-      }
-
-      if (!focusedOrigin) {
-        window.location.href = fallbackUrl;
-      }
-      return;
+    if (res.asset.persisted && res.asset.persisted !== 'idb') {
+      this.showToast(`SENT TO ${targetApp.toUpperCase()} (PRIVATE MODE FALLBACK) →`);
+    } else {
+      this.showToast(`SENT TEXTURE TO ${targetApp.toUpperCase()} →`);
     }
-
-    const targetUrl = resolveSiblingUrl(targetApp, {
-      bench: asset.id,
-      tex: rawCode,
-      ...(this.benchReturnSessionId ? { session: this.benchReturnSessionId } : {}),
-    });
-    window.open(targetUrl, '_blank', 'noopener');
-    this.showToast(`SENT TEXTURE TO ${targetName} →`);
   }
 
   private syncPresetHighlight(): void {
@@ -2361,7 +2421,7 @@ export class MimeographistStudio {
     // Update docked preset trigger pill & inline factory-reset button
     const currentId = this.state.activePresetId ?? this.state.lastPresetId;
     const matched = currentId ? PRESETS.find((p) => p.id === currentId) : undefined;
-    const pal = PALETTES.find((p) => p.id === this.state.paletteId) ?? PALETTES[0];
+    const pal = getBenchPalette(this.state.paletteId);
     this.presetTriggerDotEl.classList.toggle('alpha', pal.bg === null);
     this.presetTriggerDotEl.style.setProperty('--p-bg', pal.bg ?? '#222');
     this.presetTriggerDotEl.style.setProperty('--p-fg', pal.previewFg);
@@ -2403,7 +2463,7 @@ export class MimeographistStudio {
     if (this.state.aspectId === 'custom') {
       return { width: this.state.customWidth, height: this.state.customHeight };
     }
-    const aspect = ASPECT_RATIOS.find((a) => a.id === this.state.aspectId) ?? ASPECT_RATIOS[1];
+    const aspect = getBenchFormat(this.state.aspectId);
     return {
       width: aspect.width,
       height: aspect.height,
@@ -2449,7 +2509,7 @@ export class MimeographistStudio {
   private refreshSvgOnly(): void {
     if (!this.currentDoc) return;
     const gen = GENERATOR_MAP[this.state.generatorId];
-    const palette = PALETTES.find((p) => p.id === this.state.paletteId) ?? PALETTES[0];
+    const palette = getBenchPalette(this.state.paletteId);
     const resolved = resolvePaletteColors(palette, this.state.invert);
 
     // Pure texture SVG (used for stats & exports)
@@ -2649,7 +2709,7 @@ export class MimeographistStudio {
 
     try {
       const dims = this.getActiveDimensions();
-      const palette = PALETTES.find((p) => p.id === this.state.paletteId) ?? PALETTES[0];
+      const palette = getBenchPalette(this.state.paletteId);
       const genId = this.state.generatorId;
       const pngScale = this.state.pngScale;
       const entries: ZipEntry[] = [];
@@ -2802,7 +2862,7 @@ export class MimeographistStudio {
     try {
       if (includePhoto && this.state.customPhotoUrl) {
         const gen = GENERATOR_MAP[this.state.generatorId];
-        const palette = PALETTES.find((p) => p.id === this.state.paletteId) ?? PALETTES[0];
+        const palette = getBenchPalette(this.state.paletteId);
         const resolved = resolvePaletteColors(palette, this.state.invert);
         const overlaySvg = buildSvgString(this.currentDoc, {
           palette,
@@ -2835,7 +2895,7 @@ export class MimeographistStudio {
 
   private buildExportSvg(pretty: boolean, usePhysicalPrintUnits: boolean): string {
     const gen = GENERATOR_MAP[this.state.generatorId];
-    const palette = PALETTES.find((p) => p.id === this.state.paletteId) ?? PALETTES[0];
+    const palette = getBenchPalette(this.state.paletteId);
     const dims = this.getActiveDimensions();
     const includePhoto = this.hasCustomPhotoExport() && Boolean(this.state.customPhotoDataUrl);
     const svg = buildSvgString(this.currentDoc!, {

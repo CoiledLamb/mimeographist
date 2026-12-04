@@ -75,9 +75,11 @@ export function validatePayload(obj: unknown): ShareableStatePayload | null {
   const cleanSeed = data.s.trim().toUpperCase().slice(0, 48);
   const validAspect: AspectRatioId =
     data.a === 'custom' || ASPECT_RATIOS.some((a) => a.id === data.a) ? (data.a as AspectRatioId) : '4:5';
-  const validPalette: PaletteId = PALETTES.some((p) => p.id === data.p)
-    ? (data.p as PaletteId)
-    : 'paper-ink';
+  const validPalette: PaletteId =
+    PALETTES.some((p) => p.id === data.p) ||
+    (typeof data.p === 'string' && data.p.startsWith('pal-'))
+      ? (data.p as PaletteId)
+      : 'paper-ink';
 
   const density: DensityFieldParams = {
     ...DEFAULT_DENSITY_FIELD,
