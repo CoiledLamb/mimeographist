@@ -555,7 +555,7 @@ export class MimeographistStudio {
             <footer class="hud-bar">
               <div class="seed-cluster">
                 <span class="seed-label">SEED</span>
-                <input class="seed-input" id="seed-input" type="text" spellcheck="false" />
+                <input class="seed-input" id="seed-input" type="text" spellcheck="false" aria-label="Seed" />
                 <button class="hud-btn" id="btn-seed-prev" title="Previous seed (←)">←</button>
                 <button class="hud-btn" id="btn-seed-next" title="Next seed (→)">→</button>
                 <button class="hud-btn accent" id="btn-randomize" title="Generate new random seed (Space)">
@@ -2045,6 +2045,7 @@ export class MimeographistStudio {
       `;
 
       const input = row.querySelector('input')!;
+      if (def.label) input.setAttribute('aria-label', def.label.charAt(0) + def.label.slice(1).toLowerCase());
       const readout = row.querySelector('.control-value')!;
       const head = row.querySelector('.control-head')!;
 
@@ -2087,6 +2088,10 @@ export class MimeographistStudio {
         </select>
       `;
       const sel = row.querySelector('select')!;
+      // Screen readers get the visible label (sentence case so it isn't spelled out);
+      // the exposure picker has no visible label, so it gets its section name
+      const spoken = def.label || (def.key === 'mode' ? 'Exposure field' : def.key);
+      sel.setAttribute('aria-label', spoken.charAt(0) + spoken.slice(1).toLowerCase());
       sel.addEventListener('change', () => onChange(sel.value));
       return row;
     }
