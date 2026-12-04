@@ -934,56 +934,6 @@
 }
 
 /* Shortcuts Popover */
-.shortcuts-popover {
-  position: absolute;
-  right: 10px;
-  bottom: 46px;
-  width: 300px;
-  background: var(--bg-panel);
-  border: 1px solid var(--border-bright);
-  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.8);
-  padding: 12px 14px;
-  z-index: 30;
-  display: none;
-}
-
-.shortcuts-popover.open {
-  display: block;
-}
-
-.shortcuts-pop-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 10px;
-  padding-bottom: 7px;
-  border-bottom: 1px solid var(--border-hard);
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.14em;
-  color: var(--ink-primary);
-}
-
-.shortcuts-grid {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 6px 12px;
-  align-items: center;
-  font-size: 10px;
-  color: var(--ink-secondary);
-}
-
-.shortcuts-grid kbd {
-  display: inline-block;
-  border: 1px solid var(--border-bright);
-  padding: 1px 5px;
-  color: var(--ink-primary);
-  background: var(--bg-app);
-  font-family: var(--font-mono);
-  font-size: 9px;
-  text-align: center;
-}
-
 /* ==================== RIGHT INSPECTOR ==================== */
 .inspector {
   background: var(--bg-panel);

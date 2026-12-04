@@ -47,7 +47,7 @@ import {
   createStudioBusController,
   parseBenchHashParams,
 } from 'brutalbench/bus';
-import type { BenchAppId } from 'brutalbench/apps';
+import { type BenchAppId, getAcceptingBenchApps } from 'brutalbench/apps';
 import { getBenchFormat } from 'brutalbench/formats';
 import { getBenchBrandLockup } from 'brutalbench/mascots';
 import {
@@ -60,6 +60,9 @@ import { mountBenchReturnBar, mountBrandSwitcher } from 'brutalbench/switcher';
 import { getBenchTheme, initBenchTheme, setBenchTheme } from 'brutalbench/theme';
 import { createBenchSendToMenu } from 'brutalbench/tray';
 import { createViewportController, type ViewportController } from 'brutalbench/viewport';
+import { BENCH_GENERATOR_KBD, type BenchCommand, pushBenchEscape } from 'brutalbench/commands';
+import { installBenchCommands, type BenchCommandsHandle } from 'brutalbench/palette';
+import { isEditableTarget, isKeyOwnedByFocusedControl } from 'brutalbench/shortcuts';
 import { attachDropzoneScrim, showBenchToast } from 'brutalbench/toast';
 import { GeneratorWorkerClient } from '../browser/workerClient';
 import previewPhotoUrl from '../assets/preview-monoliths.jpg';
@@ -250,6 +253,7 @@ export class MimeographistStudio {
   private renderScheduled = false;
   private hasInitialFit = false;
   private viewport!: ViewportController;
+  private benchCommands!: BenchCommandsHandle;
   private copyCanvasTimer: number | null = null;
   private copyCanvasGen = 0;
   private packRunning = false;
@@ -276,7 +280,6 @@ export class MimeographistStudio {
   private wireBtnEl!: HTMLButtonElement;
   private pngScaleBtnEl!: HTMLButtonElement;
   private shortcutsBtnEl!: HTMLButtonElement;
-  private shortcutsPopoverEl!: HTMLElement;
   private presetPickerEl!: HTMLElement;
   private presetTriggerBtn!: HTMLButtonElement;
   private presetTriggerDotEl!: HTMLElement;
@@ -372,7 +375,7 @@ export class MimeographistStudio {
     this.rebuildCompositorControls();
     this.rebuildDistortionControls();
     this.syncToolbarStates();
-    this.bindGlobalShortcuts();
+    this.installCommands();
     this.renderTexture();
     requestAnimationFrame(() => this.fitViewport());
 
@@ -558,25 +561,7 @@ export class MimeographistStudio {
                 <div class="stat-cell">VERTS <strong id="stat-verts">0</strong></div>
                 <div class="stat-cell">SVG <strong id="stat-size">0 KB</strong></div>
                 <div class="stat-cell">GEN <strong id="stat-time">0 ms</strong></div>
-                <button class="hud-btn help-btn" id="btn-shortcuts" title="Keyboard shortcuts (?)">?</button>
-              </div>
-              <div class="shortcuts-popover" id="shortcuts-popover">
-                <div class="shortcuts-pop-head">
-                  <span>KEYBOARD SHORTCUTS</span>
-                  <button class="micro-btn" id="btn-close-shortcuts">ESC</button>
-                </div>
-                <div class="shortcuts-grid">
-                  <kbd>← / →</kbd><span>Step seed history (→ rolls new)</span>
-                  <kbd>SPACE</kbd><span>New random seed</span>
-                  <kbd>R</kbd><span>Shuffle active engine sliders</span>
-                  <kbd>1–5</kbd><span>Switch print engine</span>
-                  <kbd>P</kbd><span>Cycle preview (Solo / Type / Photo)</span>
-                  <kbd>W</kbd><span>Toggle SVG vector wireframe</span>
-                  <kbd>I</kbd><span>Invert paper & ink</span>
-                  <kbd>C</kbd><span>Copy raw SVG markup</span>
-                  <kbd>0</kbd><span>Fit canvas to viewport</span>
-                  <kbd>2× CLICK</kbd><span>Reset slider or factory preset</span>
-                </div>
+                <button class="hud-btn help-btn" id="btn-shortcuts" title="All keys (?) · command palette (ctrl/⌘+K)">?</button>
               </div>
             </footer>
           </section>
@@ -783,7 +768,6 @@ export class MimeographistStudio {
     this.wireBtnEl = this.q('#btn-wireframe') as HTMLButtonElement;
     this.pngScaleBtnEl = this.q('#btn-png-scale') as HTMLButtonElement;
     this.shortcutsBtnEl = this.q('#btn-shortcuts') as HTMLButtonElement;
-    this.shortcutsPopoverEl = this.q('#shortcuts-popover');
     this.presetPickerEl = this.q('#preset-picker');
     this.presetTriggerBtn = this.q('#btn-preset-trigger') as HTMLButtonElement;
     this.presetTriggerDotEl = this.q('#preset-trigger-dot');
@@ -829,10 +813,13 @@ export class MimeographistStudio {
     });
 
     // Docked preset switcher (dropdown + ‹ / › stepping + ↺ factory reset)
+    let releasePresetEscape: (() => void) | null = null;
     const setPresetMenuOpen = (open: boolean) => {
       this.presetMenuEl.classList.toggle('open', open);
       this.presetTriggerBtn.classList.toggle('open', open);
       this.presetTriggerBtn.setAttribute('aria-expanded', String(open));
+      releasePresetEscape?.();
+      releasePresetEscape = open ? pushBenchEscape(() => setPresetMenuOpen(false)) : null;
     };
 
     this.presetTriggerBtn.addEventListener('click', (e) => {
@@ -954,27 +941,8 @@ export class MimeographistStudio {
       });
     });
 
-    // Shortcuts popover toggle (?)
-    const closeShortcuts = () => {
-      this.shortcutsPopoverEl.classList.remove('open');
-      this.shortcutsBtnEl.classList.remove('active');
-    };
-    this.shortcutsBtnEl.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const willOpen = !this.shortcutsPopoverEl.classList.contains('open');
-      this.shortcutsPopoverEl.classList.toggle('open', willOpen);
-      this.shortcutsBtnEl.classList.toggle('active', willOpen);
-    });
-    this.q('#btn-close-shortcuts').addEventListener('click', closeShortcuts);
-    document.addEventListener('click', (e) => {
-      if (
-        this.shortcutsPopoverEl.classList.contains('open') &&
-        !(e.target as HTMLElement).closest('#shortcuts-popover') &&
-        !(e.target as HTMLElement).closest('#btn-shortcuts')
-      ) {
-        closeShortcuts();
-      }
-    });
+    // ? button opens the shared bench key legend (same list as the ? key and ctrl/cmd+K)
+    this.shortcutsBtnEl.addEventListener('click', () => this.benchCommands.registry.run('bench.legend'));
 
     // Drag-and-drop custom artwork directly onto the stage (shared bench scrim)
     attachDropzoneScrim(this.viewportEl, {
@@ -1058,6 +1026,17 @@ export class MimeographistStudio {
       const cleaned = this.seedInputEl.value.trim().toUpperCase() || randomSeedString();
       this.pushSeed(cleaned);
     });
+    // Enter commits and Escape reverts; both drop focus so SPACE / arrows go back to seeds
+    this.seedInputEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        this.seedInputEl.blur();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        this.seedInputEl.value = this.state.seed;
+        this.seedInputEl.blur();
+      }
+    });
 
     this.q('#btn-randomize').addEventListener('click', () => {
       this.pushSeed(randomSeedString());
@@ -1123,15 +1102,26 @@ export class MimeographistStudio {
       this.packStatusEl.textContent = `READY TO GENERATE ${packCount} ${fmtLabel} TEXTURES`;
     };
 
+    let releasePackEscape: (() => void) | null = null;
+    const packEscape = () => {
+      // ESC can't abort a running export; keep the modal on the escape stack until it finishes
+      if (this.packRunning) releasePackEscape = pushBenchEscape(packEscape);
+      else closePack();
+    };
+
     this.q('#btn-open-pack').addEventListener('click', () => {
       this.packModalEl.style.display = 'flex';
       this.packProgressBarEl.style.width = '0%';
       updatePackPrompt();
+      releasePackEscape?.();
+      releasePackEscape = pushBenchEscape(packEscape);
     });
 
     const closePack = () => {
       if (this.packRunning) return;
       this.packModalEl.style.display = 'none';
+      releasePackEscape?.();
+      releasePackEscape = null;
     };
 
     this.q('#btn-close-pack').addEventListener('click', closePack);
@@ -1232,74 +1222,151 @@ export class MimeographistStudio {
     }
   }
 
-  private bindGlobalShortcuts(): void {
+  /**
+   * Every hotkey and toolbar action goes through the shared bench registry, so the
+   * keys, the ctrl/cmd+K palette and the ? legend always agree.
+   */
+  private installCommands(): void {
+    this.benchCommands = installBenchCommands({
+      currentApp: 'mimeographist',
+      onThemeChange: () => this.applyTheme(getBenchTheme(), false),
+    });
+    const idle = () => this.packModalEl.style.display === 'none';
+    const click = (sel: string) => () => (this.q(sel) as HTMLButtonElement).click();
+
+    const cmds: BenchCommand[] = [
+      ...GENERATORS.map((g, i): BenchCommand => ({
+        id: `mimeo.gen.${g.id}`,
+        label: `ENGINE ${g.code} ${g.shortName}`,
+        group: 'ENGINE',
+        kbd: BENCH_GENERATOR_KBD[i],
+        aliases: [g.name, 'generator', 'engine'],
+        when: idle,
+        run: () => this.switchGenerator(g.id),
+      })),
+      {
+        id: 'mimeo.seed.random',
+        label: 'NEW RANDOM SEED',
+        group: 'SEED',
+        kbd: 'space',
+        aliases: ['randomize', 'reroll'],
+        when: idle,
+        // The SPACE key path is handled in bindSpaceTap (tap = reroll, hold = pan)
+        run: (ev) => {
+          if (!ev) this.pushSeed(randomSeedString());
+        },
+      },
+      {
+        id: 'mimeo.seed.prev',
+        label: 'PREVIOUS SEED',
+        group: 'SEED',
+        kbd: 'arrowleft,[',
+        when: idle,
+        run: () => this.stepSeedHistory(-1),
+      },
+      {
+        id: 'mimeo.seed.next',
+        label: 'NEXT SEED (ROLLS NEW AT THE END)',
+        group: 'SEED',
+        kbd: 'arrowright,]',
+        when: idle,
+        run: () => {
+          if (this.state.historyIndex < this.state.seedHistory.length - 1) this.stepSeedHistory(1);
+          else this.pushSeed(randomSeedString());
+        },
+      },
+      {
+        id: 'mimeo.shuffle',
+        label: 'SHUFFLE ENGINE SLIDERS',
+        group: 'ENGINE',
+        kbd: 'r',
+        aliases: ['randomize params'],
+        when: idle,
+        run: () => this.randomizeActiveEngineParams(),
+      },
+      { id: 'mimeo.reset.engine', label: 'RESET ENGINE SLIDERS', group: 'ENGINE', run: click('#btn-reset-gen') },
+      { id: 'mimeo.reset.layer2', label: 'RESET LAYER 02', group: 'ENGINE', run: click('#btn-reset-comp') },
+      { id: 'mimeo.reset.post', label: 'RESET POST', group: 'ENGINE', run: click('#btn-reset-distort') },
+      {
+        id: 'mimeo.invert',
+        label: 'INVERT PAPER & INK',
+        group: 'INK',
+        kbd: 'i',
+        when: idle,
+        run: click('#btn-invert'),
+      },
+      { id: 'mimeo.mask', label: 'UPLOAD DENSITY MASK…', group: 'INK', aliases: ['exposure', 'image'], run: click('#btn-upload-mask') },
+      {
+        id: 'mimeo.preview.cycle',
+        label: 'CYCLE PREVIEW (SOLO / TYPE / PHOTO)',
+        group: 'VIEW',
+        kbd: 'p',
+        when: idle,
+        run: () => {
+          const order: PreviewContextId[] = ['solo', 'over-type', 'over-photo'];
+          this.state.previewContext = order[(order.indexOf(this.state.previewContext) + 1) % order.length];
+          this.syncToolbarStates();
+          this.refreshSvgOnly();
+        },
+      },
+      { id: 'mimeo.preview.photo', label: 'UPLOAD PREVIEW PHOTO…', group: 'VIEW', aliases: ['backdrop', 'image'], run: click('#btn-upload-photo') },
+      { id: 'mimeo.wire', label: 'TOGGLE VECTOR WIREFRAME', group: 'VIEW', kbd: 'w', when: idle, run: click('#btn-wireframe') },
+      { id: 'mimeo.fit', label: 'FIT CANVAS', group: 'VIEW', kbd: '0', when: idle, run: () => this.fitViewport() },
+      { id: 'mimeo.zoom.100', label: 'ZOOM TO 100%', group: 'VIEW', run: () => this.viewport.setZoom(1) },
+      { id: 'mimeo.copy', label: 'COPY SVG MARKUP', group: 'OUTPUT', kbd: 'c', when: idle, run: () => void this.copySvgToClipboard() },
+      { id: 'mimeo.export.svg', label: 'EXPORT .SVG', group: 'OUTPUT', aliases: ['download', 'save'], run: click('#btn-dl-svg') },
+      { id: 'mimeo.export.png', label: 'EXPORT .PNG', group: 'OUTPUT', aliases: ['download', 'save', 'raster'], run: click('#btn-dl-png') },
+      { id: 'mimeo.export.scale', label: 'CYCLE PNG SCALE (1× / 2× / 4×)', group: 'OUTPUT', aliases: ['dpi'], run: click('#btn-png-scale') },
+      { id: 'mimeo.export.zip', label: 'BATCH PACK .ZIP…', group: 'OUTPUT', aliases: ['batch', 'download'], run: click('#btn-open-pack') },
+      { id: 'mimeo.share', label: 'COPY SHARE LINK', group: 'OUTPUT', aliases: ['url', 'link'], run: click('#btn-share') },
+      { id: 'mimeo.json.save', label: 'SAVE SETTINGS .JSON', group: 'OUTPUT', aliases: ['preset'], run: click('#btn-save-json') },
+      { id: 'mimeo.json.load', label: 'LOAD SETTINGS .JSON…', group: 'OUTPUT', aliases: ['preset', 'open'], run: click('#btn-load-json') },
+      ...getAcceptingBenchApps('plate-image', 'mimeographist').map(
+        (app): BenchCommand => ({
+          id: `mimeo.send.${app.id}`,
+          label: `SEND TEXTURE TO ${app.name.toUpperCase()}`,
+          group: 'SEND',
+          aliases: ['handoff', 'transfer'],
+          run: () => this.sendTextureToStudio(app.id),
+        })
+      ),
+      ...PRESETS.map(
+        (p): BenchCommand => ({
+          id: `mimeo.preset.${p.id}`,
+          label: `PRESET ${p.name}`,
+          group: 'PRESET',
+          aliases: [GENERATOR_MAP[p.generator].shortName],
+          run: () => this.applyPreset(p, false),
+        })
+      ),
+    ];
+    this.benchCommands.registry.register(cmds);
+    this.bindSpaceTap();
+  }
+
+  /**
+   * SPACE is shared with the bench viewport: hold + drag pans the stage, a plain tap
+   * rolls a new seed. The reroll waits for keyup so a pan never also changes the seed.
+   */
+  private bindSpaceTap(): void {
+    let armed = false;
     window.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') {
-        if (this.presetMenuEl.classList.contains('open')) {
-          this.presetMenuEl.classList.remove('open');
-          this.presetTriggerBtn.classList.remove('open');
-          this.presetTriggerBtn.setAttribute('aria-expanded', 'false');
-          return;
-        }
-        if (this.shortcutsPopoverEl.classList.contains('open')) {
-          this.shortcutsPopoverEl.classList.remove('open');
-          this.shortcutsBtnEl.classList.remove('active');
-          return;
-        }
-        if (this.packModalEl.style.display !== 'none' && !this.packRunning) {
-          this.packModalEl.style.display = 'none';
-          return;
-        }
-      }
-
-      const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'SELECT' || target.tagName === 'TEXTAREA')) {
-        return;
-      }
+      if (e.code !== 'Space' || e.repeat) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (isEditableTarget(e.target) || isKeyOwnedByFocusedControl(e)) return;
       if (this.packModalEl.style.display !== 'none') return;
-
-      if (e.code === 'Space') {
-        e.preventDefault();
-        this.pushSeed(randomSeedString());
-      } else if (e.key === 'ArrowLeft' || e.key === '[') {
-        e.preventDefault();
-        this.stepSeedHistory(-1);
-      } else if (e.key === 'ArrowRight' || e.key === ']') {
-        e.preventDefault();
-        if (this.state.historyIndex < this.state.seedHistory.length - 1) {
-          this.stepSeedHistory(1);
-        } else {
-          this.pushSeed(randomSeedString());
-        }
-      } else if ((e.key === 'r' || e.key === 'R') && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        e.preventDefault();
-        this.randomizeActiveEngineParams();
-      } else if (e.key === 'i' || e.key === 'I') {
-        this.state.invert = !this.state.invert;
-        this.syncToolbarStates();
-        this.refreshSvgOnly();
-      } else if (e.key === 'p' || e.key === 'P') {
-        const order: PreviewContextId[] = ['solo', 'over-type', 'over-photo'];
-        const nextIdx = (order.indexOf(this.state.previewContext) + 1) % order.length;
-        this.state.previewContext = order[nextIdx];
-        this.syncToolbarStates();
-        this.refreshSvgOnly();
-      } else if (e.key === 'w' || e.key === 'W') {
-        this.state.wireframe = !this.state.wireframe;
-        this.syncToolbarStates();
-        this.refreshSvgOnly();
-      } else if (e.key === '?') {
-        const willOpen = !this.shortcutsPopoverEl.classList.contains('open');
-        this.shortcutsPopoverEl.classList.toggle('open', willOpen);
-        this.shortcutsBtnEl.classList.toggle('active', willOpen);
-      } else if (e.key === 'c' && !e.ctrlKey && !e.metaKey) {
-        this.copySvgToClipboard();
-      } else if (e.key === '0') {
-        this.fitViewport();
-      } else if (e.key >= '1' && e.key <= '5') {
-        const idx = Number(e.key) - 1;
-        if (GENERATORS[idx]) this.switchGenerator(GENERATORS[idx].id);
-      }
+      armed = true;
+    });
+    this.viewportEl.addEventListener('pointerdown', () => {
+      armed = false;
+    });
+    window.addEventListener('blur', () => {
+      armed = false;
+    });
+    window.addEventListener('keyup', (e) => {
+      if (e.code !== 'Space' || !armed) return;
+      armed = false;
+      this.pushSeed(randomSeedString());
     });
   }
 
