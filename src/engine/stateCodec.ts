@@ -5,10 +5,10 @@ import {
   DensityFieldParams,
   GeneratorId,
   GlobalDistortionParams,
-  PALETTES,
   PaletteId,
   ParamValues,
 } from '../types';
+import { type BenchPalette, getBenchPalette, paletteFromJson } from 'brutalbench/palettes';
 import { DEFAULT_COMPOSITOR } from './compositor';
 import { DEFAULT_DENSITY_FIELD } from './densityField';
 import { DEFAULT_DISTORTION, GENERATOR_MAP } from '../generators';
@@ -21,6 +21,8 @@ export interface ShareableStatePayload {
   cw?: number;
   ch?: number;
   p: PaletteId;
+  /** Inline copy of a custom palette, so links and recipes carry it to other browsers. */
+  pl?: Omit<BenchPalette, 'id'>;
   i: boolean;
   density: DensityFieldParams;
   params: ParamValues;
@@ -75,9 +77,11 @@ export function validatePayload(obj: unknown): ShareableStatePayload | null {
   const cleanSeed = data.s.trim().toUpperCase().slice(0, 48);
   const validAspect: AspectRatioId =
     data.a === 'custom' || ASPECT_RATIOS.some((a) => a.id === data.a) ? (data.a as AspectRatioId) : '4:5';
+  const inlinePalette =
+    data.pl && typeof data.pl === 'object' ? paletteFromJson(JSON.stringify(data.pl)) : null;
   const validPalette: PaletteId =
-    PALETTES.some((p) => p.id === data.p) ||
-    (typeof data.p === 'string' && data.p.startsWith('pal-'))
+    typeof data.p === 'string' &&
+    (inlinePalette || data.p.startsWith('pal-') || getBenchPalette(data.p).id === data.p)
       ? (data.p as PaletteId)
       : 'paper-ink';
 
@@ -121,6 +125,7 @@ export function validatePayload(obj: unknown): ShareableStatePayload | null {
         }
       : {}),
     p: validPalette,
+    ...(inlinePalette ? { pl: inlinePalette } : {}),
     i: Boolean(data.i),
     density,
     params: { ...data.params },
