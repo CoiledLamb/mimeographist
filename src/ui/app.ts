@@ -78,7 +78,7 @@ import {
   PRESETS,
 } from '../generators';
 
-type SectionId = 'format' | 'density' | 'engine' | 'compositor' | 'post';
+type SectionId = 'engine' | 'density' | 'compositor' | 'post' | 'ink' | 'format';
 
 const DIM_ZERO_KEYS = new Set([
   'sliceGlitch',
@@ -343,11 +343,12 @@ export class MimeographistStudio {
       lastPresetId: initialPreset.id,
       presetModified: false,
       openSections: {
-        format: true,
         density: true,
         engine: true,
         compositor: Boolean(initialPreset.compositor?.enabled),
         post: false,
+        ink: true,
+        format: true,
       },
       density: { ...DEFAULT_DENSITY_FIELD, ...(initialPreset.density ?? {}) },
       customDensityMap: null,
@@ -567,49 +568,20 @@ export class MimeographistStudio {
           </section>
 
           <aside class="inspector">
-            <div class="section" data-section="format">
-              <div class="section-head" data-toggle-section="format">
+            <div class="section" data-section="engine">
+              <div class="section-head" data-toggle-section="engine">
                 <div class="section-head-left">
                   <span class="section-chevron">−</span>
-                  <span class="section-title">FORMAT & INK</span>
-                  <span class="section-badge" id="badge-sec-format"></span>
+                  <span class="section-title" id="gen-section-title">01 PHOTOCOPY</span>
+                  <span class="section-badge" id="badge-sec-engine"></span>
                 </div>
                 <div class="head-actions">
-                  <button class="micro-btn" id="btn-save-json" title="Export current settings as JSON preset">JSON ↓</button>
-                  <button class="micro-btn" id="btn-load-json" title="Load JSON preset file">LOAD ↑</button>
-                  <button class="micro-btn" id="btn-invert" title="Invert paper & ink (I)">INV</button>
+                  <button class="micro-btn" id="btn-shuffle-gen" title="Randomize engine sliders & exposure (R)">SHUFFLE</button>
+                  <button class="micro-btn" id="btn-reset-gen">RESET</button>
                 </div>
               </div>
               <div class="section-body">
-                <input type="file" id="json-file-input" accept=".json,application/json" style="display:none" />
-                <div class="seg-row aspect-six" id="aspect-row">
-                  ${ASPECT_RATIOS.map((a) => {
-                    const short =
-                      a.id === 'LETTER'
-                        ? 'LTR'
-                        : a.id.replace('x', '×');
-                    return `<button class="seg-btn" data-aspect="${a.id}" title="${a.printNote ? `${a.label} (${a.printNote})` : a.label}">${short}</button>`;
-                  }).join('')}
-                  <button class="seg-btn" data-aspect="custom" title="Custom W × H dimensions">W×H</button>
-                </div>
-                <div class="custom-dim-row" id="custom-dim-row">
-                  <label class="dim-field"><span>W</span><input type="number" id="custom-w" min="320" max="2400" step="10" value="1080" /></label>
-                  <span class="dim-x">×</span>
-                  <label class="dim-field"><span>H</span><input type="number" id="custom-h" min="320" max="2400" step="10" value="1350" /></label>
-                  <span class="dim-unit">PX</span>
-                </div>
-                <div class="palette-grid" id="palette-grid">
-                  ${PALETTES.map(
-                    (pal) => `
-                    <button class="swatch-btn" data-palette="${pal.id}">
-                      <span
-                        class="swatch-chip ${pal.bg === null ? 'alpha' : ''}"
-                        style="background:${pal.bg ?? 'transparent'};--chip-fg:${pal.previewFg}"
-                      ></span>
-                      <span>${pal.name.split(' / ')[0]}</span>
-                    </button>`
-                  ).join('')}
-                </div>
+                <div class="controls-stack" id="gen-controls"></div>
               </div>
             </div>
 
@@ -629,23 +601,6 @@ export class MimeographistStudio {
                 <input type="file" id="mask-file-input" accept="image/*,.svg" style="display:none" />
                 <p class="section-sub" id="mask-status" style="display:none"></p>
                 <div class="controls-stack" id="density-controls"></div>
-              </div>
-            </div>
-
-            <div class="section" data-section="engine">
-              <div class="section-head" data-toggle-section="engine">
-                <div class="section-head-left">
-                  <span class="section-chevron">−</span>
-                  <span class="section-title" id="gen-section-title">01 PHOTOCOPY</span>
-                  <span class="section-badge" id="badge-sec-engine"></span>
-                </div>
-                <div class="head-actions">
-                  <button class="micro-btn" id="btn-shuffle-gen" title="Randomize engine sliders & exposure (R)">SHUFFLE</button>
-                  <button class="micro-btn" id="btn-reset-gen">RESET</button>
-                </div>
-              </div>
-              <div class="section-body">
-                <div class="controls-stack" id="gen-controls"></div>
               </div>
             </div>
 
@@ -682,6 +637,67 @@ export class MimeographistStudio {
                   <button class="micro-btn" id="btn-switch-alpha-mask">USE ALPHA MASK</button>
                 </div>
                 <div class="controls-stack" id="distort-controls"></div>
+              </div>
+            </div>
+
+            <div class="section" data-section="ink">
+              <div class="section-head" data-toggle-section="ink">
+                <div class="section-head-left">
+                  <span class="section-chevron">−</span>
+                  <span class="section-title">PAPER & INK</span>
+                  <span class="section-badge" id="badge-sec-ink"></span>
+                </div>
+                <div class="head-actions">
+                  <button class="micro-btn" id="btn-invert" title="Invert paper & ink (I)">INV</button>
+                </div>
+              </div>
+              <div class="section-body">
+                <div class="palette-grid" id="palette-grid">
+                  ${PALETTES.map(
+                    (pal) => `
+                    <button class="swatch-btn" data-palette="${pal.id}">
+                      <span
+                        class="swatch-chip ${pal.bg === null ? 'alpha' : ''}"
+                        style="background:${pal.bg ?? 'transparent'};--chip-fg:${pal.previewFg}"
+                      ></span>
+                      <span>${pal.name.split(' / ')[0]}</span>
+                    </button>`
+                  ).join('')}
+                </div>
+              </div>
+            </div>
+
+            <div class="section" data-section="format">
+              <div class="section-head" data-toggle-section="format">
+                <div class="section-head-left">
+                  <span class="section-chevron">−</span>
+                  <span class="section-title">FORMAT & OUTPUT</span>
+                  <span class="section-badge" id="badge-sec-format"></span>
+                </div>
+                <div class="head-actions">
+                  <button class="micro-btn" id="btn-save-json" title="Export current settings as JSON preset">JSON ↓</button>
+                  <button class="micro-btn" id="btn-load-json" title="Load JSON preset file">LOAD ↑</button>
+                </div>
+              </div>
+              <div class="section-body">
+                <input type="file" id="json-file-input" accept=".json,application/json" style="display:none" />
+                <div class="seg-row aspect-six" id="aspect-row">
+                  ${ASPECT_RATIOS.map((a) => {
+                    const short =
+                      a.id === 'LETTER'
+                        ? 'LTR'
+                        : a.id.replace('x', '×');
+                    return `<button class="seg-btn" data-aspect="${a.id}" title="${a.printNote ? `${a.label} (${a.printNote})` : a.label}">${short}</button>`;
+                  }).join('')}
+                  <button class="seg-btn" data-aspect="custom" title="Custom W × H dimensions">W×H</button>
+                </div>
+                <div class="custom-dim-row" id="custom-dim-row">
+                  <label class="dim-field"><span>W</span><input type="number" id="custom-w" min="320" max="2400" step="10" value="1080" /></label>
+                  <span class="dim-x">×</span>
+                  <label class="dim-field"><span>H</span><input type="number" id="custom-h" min="320" max="2400" step="10" value="1350" /></label>
+                  <span class="dim-unit">PX</span>
+                </div>
+
               </div>
             </div>
 
@@ -2117,7 +2133,12 @@ export class MimeographistStudio {
     const pal = getBenchPalette(this.state.paletteId);
     const palShort = pal.name.split(' / ')[0];
     const aspectShort = this.state.aspectId === 'LETTER' ? 'LTR' : this.state.aspectId === 'custom' ? 'W×H' : this.state.aspectId;
-    setBadge('format', this.state.openSections.format ? '' : `${aspectShort} · ${palShort}`, false);
+    setBadge('format', this.state.openSections.format ? '' : aspectShort, false);
+    setBadge(
+      'ink',
+      this.state.openSections.ink ? '' : `${palShort}${this.state.invert ? ' · INV' : ''}`,
+      false
+    );
 
     if (this.state.openSections.density) {
       setBadge('density', '', false);
@@ -2178,6 +2199,7 @@ export class MimeographistStudio {
 
     const invertBtn = this.q('#btn-invert');
     invertBtn.classList.toggle('active', this.state.invert);
+    this.syncSectionBadges();
 
     this.syncPresetHighlight();
     this.syncAccordions();
