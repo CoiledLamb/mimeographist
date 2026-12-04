@@ -51,11 +51,13 @@ import { type BenchAppId, getAcceptingBenchApps } from 'brutalbench/apps';
 import { getBenchFormat } from 'brutalbench/formats';
 import { getBenchBrandLockup } from 'brutalbench/mascots';
 import {
-  getAllBenchPalettes,
+  type BenchPalette,
+  type BenchPaletteSpec,
   getBenchPalette,
-  removeCustomBenchPalette,
   subscribeBenchPalettes,
+  toBenchPaletteSpec,
 } from 'brutalbench/palettes';
+import { type BenchPaletteEditorHandle, mountBenchPaletteEditor } from 'brutalbench/palette-editor';
 import { mountBenchReturnBar, mountBrandSwitcher } from 'brutalbench/switcher';
 import { getBenchTheme, initBenchTheme, setBenchTheme } from 'brutalbench/theme';
 import { createBenchSendToMenu } from 'brutalbench/tray';
@@ -110,6 +112,8 @@ interface StudioState {
   customWidth: number;
   customHeight: number;
   paletteId: PaletteId;
+  /** Inline copy of a custom or draft palette; null for palettes the bus resolves by id. */
+  palette: Omit<BenchPalette, 'id'> | null;
   invert: boolean;
   previewContext: PreviewContextId;
   wireframe: boolean;
@@ -236,6 +240,7 @@ interface PresetSnapshot {
   generatorId: GeneratorId;
   seed: string;
   paletteId: PaletteId;
+  palette: Omit<BenchPalette, 'id'> | null;
   invert: boolean;
   density: DensityFieldParams;
   params: ParamValues;
@@ -252,6 +257,7 @@ export class MimeographistStudio {
   private currentSvg = '';
   private renderScheduled = false;
   private hasInitialFit = false;
+  private paletteEditor: BenchPaletteEditorHandle | null = null;
   private viewport!: ViewportController;
   private benchCommands!: BenchCommandsHandle;
   private copyCanvasTimer: number | null = null;
@@ -332,6 +338,7 @@ export class MimeographistStudio {
       customWidth: 1080,
       customHeight: 1350,
       paletteId: initialPreset.palette,
+      palette: null,
       invert: Boolean(initialPreset.invert),
       previewContext: 'solo',
       wireframe: false,
@@ -386,7 +393,6 @@ export class MimeographistStudio {
       }
     });
     subscribeBenchPalettes(() => {
-      this.rebuildPaletteGrid();
       this.syncToolbarStates();
       this.refreshSvgOnly();
     });
@@ -403,10 +409,9 @@ export class MimeographistStudio {
       payload.a === 'custom' || ASPECT_RATIOS.some((a) => a.id === payload.a) ? payload.a : '4:5';
     if (payload.cw) this.state.customWidth = payload.cw;
     if (payload.ch) this.state.customHeight = payload.ch;
-    this.state.paletteId =
-      getAllBenchPalettes().some((p) => p.id === payload.p) || payload.p.startsWith('pal-')
-        ? payload.p
-        : 'paper-ink';
+    this.state.paletteId = payload.p;
+    this.state.palette = payload.pl ?? null;
+    this.syncPaletteEditor();
     this.state.invert = Boolean(payload.i);
     this.state.activePresetId = null;
     this.state.lastPresetId = null;
@@ -652,18 +657,7 @@ export class MimeographistStudio {
                 </div>
               </div>
               <div class="section-body">
-                <div class="palette-grid" id="palette-grid">
-                  ${PALETTES.map(
-                    (pal) => `
-                    <button class="swatch-btn" data-palette="${pal.id}">
-                      <span
-                        class="swatch-chip ${pal.bg === null ? 'alpha' : ''}"
-                        style="background:${pal.bg ?? 'transparent'};--chip-fg:${pal.previewFg}"
-                      ></span>
-                      <span>${pal.name.split(' / ')[0]}</span>
-                    </button>`
-                  ).join('')}
-                </div>
+                <div id="pal-editor-host"></div>
               </div>
             </div>
 
@@ -997,7 +991,7 @@ export class MimeographistStudio {
     this.customHInputEl.addEventListener('change', onCustomDimChange);
 
     // Palettes
-    this.rebuildPaletteGrid();
+    this.mountPaletteEditor();
 
     // Invert toggle
     this.q('#btn-invert').addEventListener('click', () => {
@@ -1397,6 +1391,7 @@ export class MimeographistStudio {
       generatorId: this.state.generatorId,
       seed: this.state.seed,
       paletteId: this.state.paletteId,
+      palette: this.state.palette,
       invert: this.state.invert,
       density: { ...this.state.density },
       params: { ...this.state.paramsByGen[this.state.generatorId] },
@@ -1544,6 +1539,8 @@ export class MimeographistStudio {
     if (saved) {
       this.state.generatorId = saved.generatorId;
       this.state.paletteId = saved.paletteId;
+      this.state.palette = saved.palette;
+      this.syncPaletteEditor();
       this.state.invert = saved.invert;
       this.state.activePresetId = null;
       this.state.lastPresetId = preset.id;
@@ -1558,6 +1555,8 @@ export class MimeographistStudio {
     } else {
       this.state.generatorId = preset.generator;
       this.state.paletteId = preset.palette;
+      this.state.palette = null;
+      this.syncPaletteEditor();
       this.state.invert = Boolean(preset.invert);
       this.state.activePresetId = preset.id;
       this.state.lastPresetId = preset.id;
@@ -2132,7 +2131,7 @@ export class MimeographistStudio {
       el.innerHTML = `${live ? '<span class="badge-dot"></span>' : ''}<span>${text}</span>`;
     };
 
-    const pal = getBenchPalette(this.state.paletteId);
+    const pal = this.activePalette();
     const palShort = pal.name.split(' / ')[0];
     const aspectShort = this.state.aspectId === 'LETTER' ? 'LTR' : this.state.aspectId === 'custom' ? 'W×H' : this.state.aspectId;
     setBadge('format', this.state.openSections.format ? '' : aspectShort, false);
@@ -2185,9 +2184,6 @@ export class MimeographistStudio {
     this.customDimRowEl.classList.toggle('is-custom', isCustom);
     if (document.activeElement !== this.customWInputEl) this.customWInputEl.value = String(dims.width);
     if (document.activeElement !== this.customHInputEl) this.customHInputEl.value = String(dims.height);
-    this.root.querySelectorAll<HTMLButtonElement>('.swatch-btn').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.palette === this.state.paletteId);
-    });
     this.root.querySelectorAll<HTMLButtonElement>('.preview-btn').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.preview === this.state.previewContext);
     });
@@ -2221,70 +2217,51 @@ export class MimeographistStudio {
     }
   }
 
-  private rebuildPaletteGrid(): void {
-    const grid = this.root.querySelector<HTMLElement>('#palette-grid');
-    if (!grid) return;
-    const allPalettes = getAllBenchPalettes();
-    const activeSpec = getBenchPalette(this.state.paletteId);
-    grid.innerHTML = allPalettes
-      .map(
-        (pal) => `
-        <button class="swatch-btn${pal.id === this.state.paletteId ? ' active' : ''}" data-palette="${pal.id}" title="${pal.isCustom ? `${pal.name} (Shift+Click to remove)` : pal.name}">
-          <span
-            class="swatch-chip ${pal.bg === null ? 'alpha' : ''}"
-            style="background:${pal.bg ?? 'transparent'};--chip-fg:${pal.previewFg}"
-          ></span>
-          <span>${pal.name.split(' / ')[0]}</span>
-        </button>`
-      )
-      .join('');
+  private activePalette(): BenchPaletteSpec {
+    return this.state.palette
+      ? toBenchPaletteSpec({ ...this.state.palette, id: this.state.paletteId })
+      : getBenchPalette(this.state.paletteId);
+  }
 
-    let delBtn = this.root.querySelector<HTMLButtonElement>('#btn-del-custom-pal');
-    if (activeSpec.isCustom) {
-      if (!delBtn) {
-        delBtn = document.createElement('button');
-        delBtn.type = 'button';
-        delBtn.id = 'btn-del-custom-pal';
-        delBtn.className = 'micro-btn';
-        delBtn.style.marginTop = '4px';
-        delBtn.style.width = '100%';
-        grid.insertAdjacentElement('afterend', delBtn);
-      }
-      delBtn.textContent = `REMOVE CUSTOM PALETTE (${activeSpec.name}) ×`;
-      delBtn.onclick = () => {
-        void removeCustomBenchPalette(activeSpec.id).then(() => {
-          this.state.paletteId = 'paper-ink';
-          this.rebuildPaletteGrid();
-          this.syncToolbarStates();
-          this.refreshSvgOnly();
-          this.showToast('REMOVED CUSTOM BUS PALETTE');
-        });
-      };
-    } else if (delBtn) {
-      delBtn.remove();
-    }
+  /** Points the state at a palette: by id, plus an inline copy when the id alone can't find it. */
+  private applyPalette(spec: BenchPaletteSpec): void {
+    this.state.paletteId = spec.id;
+    // Customs live in one browser's IndexedDB and live editor drafts nowhere, so inline them.
+    const resolvable = !spec.isCustom && getBenchPalette(spec.id).id === spec.id;
+    this.state.palette = resolvable
+      ? null
+      : {
+          name: spec.name,
+          family: 'custom',
+          ground: spec.ground,
+          ramp: spec.ramp.map((st) => ({ ...st })),
+          ...(spec.spots?.length ? { spots: [...spec.spots] } : {}),
+          ...(spec.interp ? { interp: spec.interp } : {}),
+        };
+  }
 
-    grid.querySelectorAll<HTMLButtonElement>('.swatch-btn').forEach((btn) => {
-      btn.addEventListener('click', (ev) => {
-        const id = btn.dataset.palette as PaletteId;
-        const spec = getBenchPalette(id);
-        if (ev.shiftKey && spec.isCustom) {
-          void removeCustomBenchPalette(id).then(() => {
-            if (this.state.paletteId === id) this.state.paletteId = 'paper-ink';
-            this.rebuildPaletteGrid();
-            this.syncToolbarStates();
-            this.refreshSvgOnly();
-            this.showToast('REMOVED CUSTOM BUS PALETTE');
-          });
-          return;
-        }
-        this.state.paletteId = id;
+  private syncPaletteEditor(): void {
+    this.paletteEditor?.setValue(this.state.paletteId, this.state.palette);
+  }
+
+  private mountPaletteEditor(): void {
+    const host = this.root.querySelector<HTMLElement>('#pal-editor-host');
+    if (!host || this.paletteEditor) return;
+    this.paletteEditor = mountBenchPaletteEditor(host, {
+      currentApp: 'mimeographist',
+      value: this.state.paletteId,
+      onPreview: (spec) => {
+        this.applyPalette(spec);
+        this.refreshSvgOnly();
+      },
+      onChange: (spec) => {
+        this.applyPalette(spec);
         this.markPresetModified();
-        this.rebuildPaletteGrid();
         this.syncToolbarStates();
         this.refreshSvgOnly();
-      });
+      },
     });
+    this.syncPaletteEditor();
   }
 
   private async initBenchHandoff(): Promise<void> {
@@ -2304,8 +2281,10 @@ export class MimeographistStudio {
     if (asset.formatId && (asset.formatId === 'custom' || ASPECT_RATIOS.some((a) => a.id === asset.formatId))) {
       this.state.aspectId = asset.formatId;
     }
-    if (asset.paletteId) {
+    if (asset.paletteId && getBenchPalette(asset.paletteId).id === asset.paletteId) {
       this.state.paletteId = asset.paletteId;
+      this.state.palette = null;
+      this.syncPaletteEditor();
     }
 
     const recipePayload =
@@ -2405,7 +2384,7 @@ export class MimeographistStudio {
         height: dims.height,
         formatId: this.state.aspectId,
         paletteId: this.state.paletteId,
-        hasAlpha: getBenchPalette(this.state.paletteId).bg === null,
+        hasAlpha: this.activePalette().bg === null,
         meta: {
           paletteId: this.state.paletteId,
           aspectId: this.state.aspectId,
@@ -2454,7 +2433,7 @@ export class MimeographistStudio {
     // Update docked preset trigger pill & inline factory-reset button
     const currentId = this.state.activePresetId ?? this.state.lastPresetId;
     const matched = currentId ? PRESETS.find((p) => p.id === currentId) : undefined;
-    const pal = getBenchPalette(this.state.paletteId);
+    const pal = this.activePalette();
     this.presetTriggerDotEl.classList.toggle('alpha', pal.bg === null);
     this.presetTriggerDotEl.style.setProperty('--p-bg', pal.bg ?? '#222');
     this.presetTriggerDotEl.style.setProperty('--p-fg', pal.previewFg);
@@ -2542,7 +2521,7 @@ export class MimeographistStudio {
   private refreshSvgOnly(): void {
     if (!this.currentDoc) return;
     const gen = GENERATOR_MAP[this.state.generatorId];
-    const palette = getBenchPalette(this.state.paletteId);
+    const palette = this.activePalette();
     const resolved = resolvePaletteColors(palette, this.state.invert);
 
     // Pure texture SVG (used for stats & exports)
@@ -2663,6 +2642,7 @@ export class MimeographistStudio {
         ? { cw: this.state.customWidth, ch: this.state.customHeight }
         : {}),
       p: this.state.paletteId,
+      ...(this.state.palette ? { pl: this.state.palette } : {}),
       i: this.state.invert,
       density: {
         ...this.state.density,
@@ -2721,7 +2701,7 @@ export class MimeographistStudio {
 
     try {
       const dims = this.getActiveDimensions();
-      const palette = getBenchPalette(this.state.paletteId);
+      const palette = this.activePalette();
       const genId = this.state.generatorId;
       const pngScale = this.state.pngScale;
       const entries: ZipEntry[] = [];
@@ -2873,7 +2853,7 @@ export class MimeographistStudio {
     try {
       if (includePhoto && this.state.customPhotoUrl) {
         const gen = GENERATOR_MAP[this.state.generatorId];
-        const palette = getBenchPalette(this.state.paletteId);
+        const palette = this.activePalette();
         const resolved = resolvePaletteColors(palette, this.state.invert);
         const overlaySvg = buildSvgString(this.currentDoc, {
           palette,
@@ -2906,7 +2886,7 @@ export class MimeographistStudio {
 
   private buildExportSvg(pretty: boolean, usePhysicalPrintUnits: boolean): string {
     const gen = GENERATOR_MAP[this.state.generatorId];
-    const palette = getBenchPalette(this.state.paletteId);
+    const palette = this.activePalette();
     const dims = this.getActiveDimensions();
     const includePhoto = this.hasCustomPhotoExport() && Boolean(this.state.customPhotoDataUrl);
     const svg = buildSvgString(this.currentDoc!, {
