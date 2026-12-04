@@ -72,12 +72,119 @@ export async function exportSvgToPng(
   downloadBlob(filename, new Blob([bytes.buffer as ArrayBuffer], { type: 'image/png' }));
 }
 
+export function fileToDataUrl(file: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ''));
+    reader.onerror = () => reject(reader.error ?? new Error('Failed to read file'));
+    reader.readAsDataURL(file);
+  });
+}
+
 /**
- * Decodes an uploaded image/SVG file into a compact luminance CustomDensityMap
+ * Embeds a user-uploaded image (data URL) underneath a transparent-background texture SVG,
+ * wrapping all texture layers in a blended `<g>` group so Figma, Illustrator, and browsers
+ * preserve both the photo and editable vector texture paths.
+ */
+export function composeSvgOverPhoto(
+  textureSvg: string,
+  imageDataUrl: string,
+  width: number,
+  height: number,
+  blendMode: 'multiply' | 'screen',
+  pretty = true
+): string {
+  const nl = pretty ? '\n' : '';
+  const ind = pretty ? '  ' : '';
+  const closeIdx = textureSvg.lastIndexOf('</svg>');
+  if (closeIdx < 0) return textureSvg;
+
+  // Insert photo right after </defs> (if present), otherwise right after the opening <svg ...> tag
+  const defsEnd = textureSvg.indexOf('</defs>');
+  const insertAt = defsEnd >= 0 ? defsEnd + '</defs>'.length : textureSvg.indexOf('>') + 1;
+  if (insertAt <= 0 || insertAt >= closeIdx) return textureSvg;
+
+  const head = textureSvg.slice(0, insertAt);
+  const body = textureSvg.slice(insertAt, closeIdx).trim();
+  const safeHref = imageDataUrl.replace(/"/g, '&quot;');
+
+  const photoMarkup =
+    `${nl}${ind}<rect id="Photo_Matte" width="${width}" height="${height}" fill="#0d0d0c"/>` +
+    `${nl}${ind}<image id="Uploaded_Artwork" href="${safeHref}" x="0" y="0" width="${width}" height="${height}" preserveAspectRatio="xMidYMid slice"/>`;
+
+  const textureGroup =
+    `${nl}${ind}<g id="Mimeographist_Texture" style="mix-blend-mode:${blendMode}">${nl}` +
+    `${body}${nl}` +
+    `${ind}</g>${nl}`;
+
+  return `${head}${photoMarkup}${textureGroup}</svg>`;
+}
+
+export async function renderPhotoCompositePngBytes(
+  photoSrc: string,
+  overlaySvg: string,
+  width: number,
+  height: number,
+  scale: number,
+  isLightInk: boolean
+): Promise<Uint8Array> {
+  const outW = Math.round(width * scale);
+  const outH = Math.round(height * scale);
+  const canvas = document.createElement('canvas');
+  canvas.width = outW;
+  canvas.height = outH;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas 2D context unavailable');
+
+  ctx.imageSmoothingEnabled = true;
+  ctx.save();
+  ctx.scale(scale, scale);
+  ctx.fillStyle = '#0d0d0c';
+  ctx.fillRect(0, 0, width, height);
+
+  const [photoImg, texImg] = await Promise.all([
+    loadImageCached(photoSrc),
+    loadSvgStringImage(overlaySvg),
+  ]);
+  drawCoverImage(ctx, photoImg, 0, 0, width, height);
+  ctx.globalCompositeOperation = isLightInk ? 'screen' : 'multiply';
+  ctx.drawImage(texImg, 0, 0, width, height);
+  ctx.restore();
+
+  const pngBlob = await new Promise<Blob | null>((resolve) =>
+    canvas.toBlob((b) => resolve(b), 'image/png')
+  );
+  if (!pngBlob) throw new Error('PNG encoding failed');
+  const buf = await pngBlob.arrayBuffer();
+  return new Uint8Array(buf);
+}
+
+export async function exportPhotoCompositePng(
+  photoSrc: string,
+  overlaySvg: string,
+  width: number,
+  height: number,
+  scale: number,
+  isLightInk: boolean,
+  filename: string
+): Promise<void> {
+  const bytes = await renderPhotoCompositePngBytes(
+    photoSrc,
+    overlaySvg,
+    width,
+    height,
+    scale,
+    isLightInk
+  );
+  downloadBlob(filename, new Blob([bytes.buffer as ArrayBuffer], { type: 'image/png' }));
+}
+
+/**
+ * Decodes an uploaded image/SVG file or Blob into a compact luminance CustomDensityMap
  * (dark pixels = high ink density 1.0, white pixels = 0.0).
  */
-export async function loadImageToDensityMap(file: File): Promise<CustomDensityMap> {
-  const url = URL.createObjectURL(file);
+export async function loadBlobToDensityMap(blob: Blob, name: string): Promise<CustomDensityMap> {
+  const url = URL.createObjectURL(blob);
   try {
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
       const image = new Image();
@@ -117,11 +224,15 @@ export async function loadImageToDensityMap(file: File): Promise<CustomDensityMa
       width: w,
       height: h,
       data,
-      name: file.name,
+      name,
     };
   } finally {
     URL.revokeObjectURL(url);
   }
+}
+
+export async function loadImageToDensityMap(file: File): Promise<CustomDensityMap> {
+  return loadBlobToDensityMap(file, file.name);
 }
 
 const imageLoadCache = new Map<string, Promise<HTMLImageElement>>();

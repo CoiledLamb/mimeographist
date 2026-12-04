@@ -1,87 +1,5 @@
-:root {
-  --bg-stage: #0a0a09;
-  --stage-dot: #1f1e1c;
-  --bg-app: #0f0f0d;
-  --bg-panel: #131311;
-  --panel-glass: rgba(19, 19, 17, 0.94);
-  --bg-elevated: #1c1b18;
-  --bg-hover: #242320;
-  --border-hard: #2a2926;
-  --border-bright: #494741;
-  --ink-primary: #ebe7df;
-  --ink-secondary: #a8a399;
-  --ink-muted: #848077;
-  --accent-paper: #ebe7df;
-  --accent-paper-hover: #ffffff;
-  --accent-void: #0b0b0a;
-  --accent-signal: #35a8a1;
-  --accent-warn: #c78b3b;
-  --cta-bg: #2f9a93;
-  --cta-bg-hover: #3cb3ab;
-  --cta-fg: #081211;
-  --frame-shadow: 0 0 0 1px var(--border-bright), 0 28px 72px rgba(0, 0, 0, 0.78);
-  --popover-shadow: 0 18px 52px rgba(0, 0, 0, 0.78);
-  --drop-bg: rgba(10, 10, 9, 0.88);
-  --inspector-w: 344px;
-  --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  --font-display: 'Inter', 'Helvetica Neue', Helvetica, Arial, sans-serif;
-}
-
-:root[data-theme='light'] {
-  --bg-stage: #d8d2c5;
-  --stage-dot: #c1baa9;
-  --bg-app: #e7e2d7;
-  --bg-panel: #f1ede4;
-  --panel-glass: rgba(241, 237, 228, 0.96);
-  --bg-elevated: #fbf8f2;
-  --bg-hover: #e3ded2;
-  --border-hard: #ccc5b6;
-  --border-bright: #9b9485;
-  --ink-primary: #141311;
-  --ink-secondary: #4a4740;
-  --ink-muted: #6e6a60;
-  --accent-paper: #141311;
-  --accent-paper-hover: #000000;
-  --accent-void: #f5f2ea;
-  --accent-signal: #1b7f78;
-  --accent-warn: #a4681c;
-  --cta-bg: #18736d;
-  --cta-bg-hover: #125d58;
-  --cta-fg: #f5f2ea;
-  --frame-shadow: 0 0 0 1px rgba(20, 19, 17, 0.24), 0 18px 48px rgba(20, 19, 17, 0.16);
-  --popover-shadow: 0 18px 46px rgba(20, 19, 17, 0.22);
-  --drop-bg: rgba(241, 237, 228, 0.92);
-}
-
-*,
-*::before,
-*::after {
-  box-sizing: border-box;
-  border-radius: 0 !important;
-}
-
-html,
-body,
-#app {
-  margin: 0;
-  padding: 0;
-  width: 100%;
-  height: 100%;
-  overflow: hidden;
-  background: var(--bg-stage);
-  color: var(--ink-primary);
-  font-family: var(--font-mono);
-  font-size: 11px;
-  line-height: 1.4;
-  -webkit-font-smoothing: antialiased;
-}
-
-button:focus-visible,
-select:focus-visible,
-input:focus-visible {
-  outline: 1px solid var(--ink-primary);
-  outline-offset: -1px;
-}
+@import 'brutalbench/tokens.css';
+@import 'brutalbench/shell.css';
 
 .studio {
   display: grid;
@@ -98,6 +16,31 @@ input:focus-visible {
   background: var(--bg-panel);
   border-bottom: 1px solid var(--border-hard);
   user-select: none;
+}
+
+.bench-handoff-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--accent-signal);
+  background: transparent;
+  color: var(--accent-signal);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.1s ease, color 0.1s ease;
+}
+
+.bench-handoff-btn:hover {
+  background: var(--cta-bg);
+  border-color: var(--cta-bg);
+  color: var(--cta-fg);
 }
 
 .brand {
