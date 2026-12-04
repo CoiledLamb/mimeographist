@@ -30,8 +30,6 @@ import type { ZipEntry } from '../engine/zip';
 import {
   buildZipBlob,
   composeSvgOverPhoto,
-  downloadBlob,
-  downloadTextFile,
   exportPhotoCompositePng,
   exportSvgToPng,
   fileToDataUrl,
@@ -41,6 +39,7 @@ import {
   renderPhotoCompositePngBytes,
   renderSvgToPngBytes,
 } from '../browser/io';
+import { copyTextToClipboard, downloadBlob, downloadTextFile } from 'brutalbench/io';
 import {
   type BenchAsset,
   type BenchReturnContext,
@@ -60,6 +59,7 @@ import {
 import { mountBenchReturnBar, mountBrandSwitcher } from 'brutalbench/switcher';
 import { getBenchTheme, initBenchTheme, setBenchTheme } from 'brutalbench/theme';
 import { createBenchSendToMenu } from 'brutalbench/tray';
+import { attachDropzoneScrim, showBenchToast } from 'brutalbench/toast';
 import { GeneratorWorkerClient } from '../browser/workerClient';
 import previewPhotoUrl from '../assets/preview-monoliths.jpg';
 import previewCoverPlateUrl from '../assets/preview-cover-plate.jpg';
@@ -251,7 +251,6 @@ export class MimeographistStudio {
   private currentSvg = '';
   private renderScheduled = false;
   private hasInitialFit = false;
-  private toastTimer: number | null = null;
   private copyCanvasTimer: number | null = null;
   private copyCanvasGen = 0;
   private packRunning = false;
@@ -301,7 +300,6 @@ export class MimeographistStudio {
   private badgeModeEl!: HTMLElement;
   private badgeDimEl!: HTMLElement;
   private zoomReadoutEl!: HTMLElement;
-  private toastEl!: HTMLElement;
   private prevSeedBtn!: HTMLButtonElement;
   private nextSeedBtn!: HTMLButtonElement;
   private packModalEl!: HTMLElement;
@@ -547,11 +545,6 @@ export class MimeographistStudio {
                 <button class="zoom-btn" id="zoom-in" title="Zoom in">+</button>
                 <button class="zoom-btn" id="zoom-readout" title="Reset to 100%">100%</button>
               </div>
-              <div class="drop-overlay">
-                <strong>DROP ARTWORK TO PREVIEW</strong>
-                <span>PNG / JPG / WEBP</span>
-              </div>
-              <div class="toast" id="toast">COPIED</div>
             </div>
 
             <footer class="hud-bar">
@@ -814,7 +807,6 @@ export class MimeographistStudio {
     this.badgeModeEl = this.q('#badge-mode');
     this.badgeDimEl = this.q('#badge-dim');
     this.zoomReadoutEl = this.q('#zoom-readout');
-    this.toastEl = this.q('#toast');
     this.prevSeedBtn = this.q('#btn-seed-prev') as HTMLButtonElement;
     this.nextSeedBtn = this.q('#btn-seed-next') as HTMLButtonElement;
     this.packModalEl = this.q('#pack-modal');
@@ -988,30 +980,15 @@ export class MimeographistStudio {
       }
     });
 
-    // Drag-and-drop custom artwork directly onto viewport stage
-    let dragDepth = 0;
-    this.viewportEl.addEventListener('dragenter', (e) => {
-      if (!e.dataTransfer?.types.includes('Files')) return;
-      e.preventDefault();
-      dragDepth++;
-      this.viewportEl.classList.add('drag-over');
-    });
-    this.viewportEl.addEventListener('dragover', (e) => {
-      if (!e.dataTransfer?.types.includes('Files')) return;
-      e.preventDefault();
-    });
-    this.viewportEl.addEventListener('dragleave', () => {
-      dragDepth = Math.max(0, dragDepth - 1);
-      if (dragDepth === 0) this.viewportEl.classList.remove('drag-over');
-    });
-    this.viewportEl.addEventListener('drop', (e) => {
-      e.preventDefault();
-      dragDepth = 0;
-      this.viewportEl.classList.remove('drag-over');
-      const file = e.dataTransfer?.files?.[0];
-      if (file && file.type.startsWith('image/')) {
-        this.handleCustomPhotoFile(file);
-      }
+    // Drag-and-drop custom artwork directly onto the stage (shared bench scrim)
+    attachDropzoneScrim(this.viewportEl, {
+      title: 'DROP ARTWORK TO PREVIEW',
+      subtitle: 'PNG / JPG / WEBP · SHOWN UNDER THE TEXTURE IN PHOTO MODE',
+      onFiles: (files) => {
+        const file = Array.from(files).find((f) => f.type.startsWith('image/'));
+        if (file) this.handleCustomPhotoFile(file);
+        else this.showToast('DROP AN IMAGE FILE (PNG / JPG / WEBP)', 'warn');
+      },
     });
 
     // Aspect ratios & custom W × H inputs
@@ -1289,7 +1266,7 @@ export class MimeographistStudio {
       this.scheduleRender();
       this.showToast(`LOADED DENSITY MASK: ${file.name.toUpperCase()}`);
     } catch {
-      this.showToast('COULD NOT READ IMAGE/SVG MASK');
+      this.showToast('COULD NOT READ IMAGE/SVG MASK', 'warn');
     }
   }
 
@@ -2332,7 +2309,7 @@ export class MimeographistStudio {
           this.showBenchReturnBanner(returnCtx, `${sourceAppName} PLATE`);
         }
       } catch {
-        this.showToast('COULD NOT DECODE INCOMING BENCH PLATE');
+        this.showToast('COULD NOT DECODE INCOMING BENCH PLATE', 'warn');
       }
     }
   }
@@ -2665,11 +2642,10 @@ export class MimeographistStudio {
     const hash = encodeStateToHash(this.buildStatePayload());
     window.history.replaceState(null, '', hash);
     const fullUrl = window.location.href;
-    try {
-      await navigator.clipboard.writeText(fullUrl);
+    if (await copyTextToClipboard(fullUrl)) {
       this.showToast('SHAREABLE PRESET LINK COPIED TO CLIPBOARD');
-    } catch {
-      this.showToast('URL HASH UPDATED — COPY FROM ADDRESS BAR');
+    } else {
+      this.showToast('URL HASH UPDATED — COPY FROM ADDRESS BAR', 'warn');
     }
   }
 
@@ -2698,7 +2674,7 @@ export class MimeographistStudio {
       requestAnimationFrame(() => this.fitViewport());
       this.showToast(`LOADED PRESET (${parsed.s})`);
     } catch {
-      this.showToast('INVALID MIMEOGRAPHIST JSON PRESET FILE');
+      this.showToast('INVALID MIMEOGRAPHIST JSON PRESET FILE', 'warn');
     }
   }
 
@@ -2830,15 +2806,14 @@ export class MimeographistStudio {
   private async copySvgToClipboard(): Promise<void> {
     if (!this.currentDoc) return;
     const prettySvg = this.buildExportSvg(true, true);
-    try {
-      await navigator.clipboard.writeText(prettySvg);
+    if (await copyTextToClipboard(prettySvg)) {
       this.showToast(
         this.hasCustomPhotoExport()
           ? 'PHOTO + TEXTURE SVG COPIED — PASTE INTO FIGMA / ILLUSTRATOR'
           : 'SVG COPIED TO CLIPBOARD — PASTE INTO FIGMA / ILLUSTRATOR'
       );
-    } catch {
-      this.showToast('CLIPBOARD BLOCKED — USE EXPORT .SVG');
+    } else {
+      this.showToast('CLIPBOARD BLOCKED — USE EXPORT .SVG', 'warn');
     }
   }
 
@@ -2889,7 +2864,7 @@ export class MimeographistStudio {
         this.showToast(`EXPORTED ${outW}×${outH} PNG`);
       }
     } catch {
-      this.showToast('PNG EXPORT FAILED');
+      this.showToast('PNG EXPORT FAILED', 'warn');
     }
   }
 
@@ -2924,12 +2899,7 @@ export class MimeographistStudio {
     return svg;
   }
 
-  private showToast(msg: string): void {
-    this.toastEl.textContent = msg;
-    this.toastEl.classList.add('visible');
-    if (this.toastTimer !== null) window.clearTimeout(this.toastTimer);
-    this.toastTimer = window.setTimeout(() => {
-      this.toastEl.classList.remove('visible');
-    }, 2400);
+  private showToast(msg: string, tone: 'default' | 'signal' | 'warn' = 'default'): void {
+    showBenchToast(msg, { tone });
   }
 }

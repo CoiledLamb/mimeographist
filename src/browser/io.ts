@@ -1,21 +1,7 @@
 import { CustomDensityMap, PreviewContextId } from '../types';
 import { clamp01 } from '../engine/noise';
 import { buildZipBytes, ZipEntry } from '../engine/zip';
-
-export function downloadBlob(filename: string, blob: Blob): void {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  setTimeout(() => URL.revokeObjectURL(url), 1200);
-}
-
-export function downloadTextFile(filename: string, content: string, mime: string): void {
-  downloadBlob(filename, new Blob([content], { type: mime }));
-}
+import { downloadBlob } from 'brutalbench/io';
 
 export function buildZipBlob(entries: ZipEntry[]): Blob {
   const bytes = buildZipBytes(entries);
@@ -394,6 +380,12 @@ export async function renderCompositePreviewToCanvas(
     const coloredMascot = mascotSvg
       .replace('viewBox="0 0 400 391"', 'width="400" height="391" viewBox="0 0 400 391"')
       .replace(/currentColor/g, fg);
+    // Self-hosted @font-face faces load lazily; make sure the cover face is ready
+    // before fillText, or the right-click copy falls back to a system sans.
+    await Promise.all([
+      document.fonts?.load(`800 64px Inter`),
+      document.fonts?.load(`700 16px Inter`),
+    ]).catch(() => undefined);
     const [plateImg, mascotImg, texImg] = await Promise.all([
       loadImageCached(coverPlateSrc),
       loadSvgStringImage(coloredMascot),

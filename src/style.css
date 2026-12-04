@@ -1,5 +1,6 @@
 @import 'brutalbench/tokens.css';
 @import 'brutalbench/shell.css';
+@import 'brutalbench/fonts.css';
 
 .studio {
   display: grid;
@@ -812,60 +813,6 @@
 .zoom-btn:hover {
   background: var(--bg-elevated);
   color: var(--ink-primary);
-}
-
-/* Drag-and-drop overlay on stage */
-.drop-overlay {
-  position: absolute;
-  inset: 14px;
-  background: var(--drop-bg);
-  border: 1px dashed var(--accent-signal);
-  display: none;
-  align-items: center;
-  justify-content: center;
-  flex-direction: column;
-  gap: 6px;
-  z-index: 18;
-  pointer-events: none;
-}
-
-.viewport.drag-over .drop-overlay {
-  display: flex;
-}
-
-.drop-overlay strong {
-  font-family: var(--font-display);
-  font-size: 14px;
-  letter-spacing: 0.14em;
-  color: var(--ink-primary);
-}
-
-.drop-overlay span {
-  font-size: 10px;
-  color: var(--ink-secondary);
-  letter-spacing: 0.08em;
-}
-
-.toast {
-  position: absolute;
-  bottom: 14px;
-  left: 50%;
-  transform: translateX(-50%) translateY(8px);
-  background: var(--accent-paper);
-  color: var(--accent-void);
-  padding: 6px 14px;
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.1em;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.15s ease, transform 0.15s ease;
-  z-index: 20;
-}
-
-.toast.visible {
-  opacity: 1;
-  transform: translateX(-50%) translateY(0);
 }
 
 /* ==================== BOTTOM HUD BAR ==================== */
