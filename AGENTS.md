@@ -10,7 +10,7 @@ MIMEOGRAPHIST is a zero-dependency procedural **analog print & reprographic SVG 
 
 ## Using MIMEOGRAPHIST to Generate Textures (Headless Core)
 
-`src/core.ts` has **zero DOM, Canvas, or browser dependencies**. You can import it directly in TypeScript/Vite projects, Bun, Deno, Web Workers, or Node via `tsx` (`npx tsx script.ts`) to generate deterministic, editable `<path>` SVGs with no raster embeds.
+`src/core.ts` has **zero DOM, Canvas, or browser dependencies**. Its only dependency is the suite's shared [brutalbench](https://github.com/CoiledLamb/brutalbench) (formats, palettes, seeded PRNG/noise), which is also zero-DOM; keep it checked out beside this repo (`../brutalbench`). You can import it directly in TypeScript/Vite projects, Bun, Deno, Web Workers, or Node via `tsx` (`npx tsx script.ts`) to generate deterministic, editable `<path>` SVGs with no raster embeds.
 
 ### Quick Example
 
@@ -77,7 +77,7 @@ writeFileSync('texture.svg', svg, 'utf8');
 ## Working on This Codebase
 
 ### Architecture Guardrails
-- **Keep `src/core.ts`, `src/types.ts`, `src/engine/*`, and `src/generators/*` 100% zero-DOM and zero runtime dependencies.** Browser-only code belongs strictly in `src/ui/` and `src/browser/`.
+- **Keep `src/core.ts`, `src/types.ts`, `src/engine/*`, and `src/generators/*` 100% zero-DOM, with no runtime dependencies other than zero-DOM `brutalbench` modules.** Seeded randomness and noise come from `brutalbench/prng`; never change those algorithms, saved seeds depend on them. Browser-only code belongs strictly in `src/ui/` and `src/browser/`.
 - **Physical substrate layers**: Layers representing paper folds, scanner glass lids, or optical bend gradients set `skipSliceGlitch: true` on `VectorLayer` so post-process `sliceGlitch` never tears physical substrates.
 - **License boundary**: Source code is MIT and generated textures are CC0, **except** `src/ui/wordmark.ts` (the static brand wordmark SVG), which is explicitly excluded from the MIT grant. Do not commit proprietary font files (`.otf`/`.ttf`).
 - **Preview assets**: `src/assets/preview-cover-plate.jpg` and `src/assets/preview-monoliths.jpg` are public-domain plates used only for the in-app `TYPE` / `PHOTO` preview overlays and are never exported into generated SVGs.
